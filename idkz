@@ -1,0 +1,3249 @@
+-- Zysume Paid Gems FX (compact build, same code as zysume-paidgemsfx.lua)
+if not game:IsLoaded()then game.Loaded:Wait()end
+local LEGACY_FILE="ZysumeGemFx.json"
+local VERSION="v2.0"
+local function makeLedger(getData,state,last,onSave,cfg)
+local L={}
+local EGG={petEggs=true,beastEggs=true,winterEggs=true}
+local maxEggs=cfg.maxEggs or 9999
+local maxGrade=cfg.maxGrade or 5
+local GIFT_FREE=99
+local INF_SCROLLS=cfg.maxScrolls or 9999
+local function num(d,f)
+return tonumber(d[f])or 0
+end
+local function clampF(f,v)
+v=math.max(0,math.floor(v))
+if f:sub(1,4)=="psk_" or EGG[f]then v=math.min(v,maxEggs)end
+return v
+end
+local function put(d,f,v)
+local ok=pcall(function()d[f]=v end)
+last[f]=ok and v or nil
+return ok
+end
+local function cloneOn(d)
+return type(d.petSkinOn)=="table" and table.clone(d.petSkinOn)or{}
+end
+local function putOn(d,on)
+if next(on)==nil then on=nil end
+local ok=pcall(function()d.petSkinOn=on end)
+last._on=ok and on or nil
+return ok
+end
+local function putPid(d,id)
+local ok=pcall(function()d.petId=id end)
+last._pid=ok and{v=id}or nil
+end
+local function tbl(d,f)
+local t=d[f]
+if type(t)~="table" then
+t={}
+d[f]=t
+end
+return t
+end
+local function sameList(a,b)
+if type(a)~="table" or type(b)~="table" or #a ~=#b then return false end
+for i=1,#a do
+if a[i]~=b[i]then return false end
+end
+return true
+end
+L.sameList=sameList
+function L.sync()
+local d=getData()
+if not d then return nil,false end
+local changed=false
+local so=cfg.serverOwned and cfg.serverOwned()
+if type(so)=="table" and next(so)~=nil then
+for k in pairs(state.own)do
+local visOnly=so[k]==nil
+if visOnly and not state.vonly[k]then
+state.vonly[k]=true
+state.base[k]=nil
+state.lvl[k]=state.lvl[k]or 1
+onSave()
+elseif not visOnly and state.vonly[k]then
+state.vonly[k]=nil
+if state.base[k]==nil then state.base[k]=tonumber(so[k])or 0 end
+onSave()
+end
+end
+end
+for f,delta in pairs(state.vis)do
+if delta ~=0 then
+local c=num(d,f)
+if c ~=last[f]then
+changed=true
+put(d,f,clampF(f,c + delta))
+end
+end
+end
+if next(state.wear)~=nil and d.petSkinOn ~=last._on then
+local on=cloneOn(d)
+for pet,skin in pairs(state.wear)do
+on[pet]=skin or nil
+end
+putOn(d,on)
+changed=true
+end
+if next(state.pets)~=nil then
+local bag=tbl(d,"petBag")
+for id,rec in pairs(state.pets)do
+if bag[id]~=rec then
+bag[id]=rec
+changed=true
+end
+end
+local idx=tbl(d,"petIndex")
+for k in pairs(state.index)do
+if not idx[k]then
+idx[k]=true
+changed=true
+end
+end
+end
+if state.equip then
+if not state.pets[state.equip]then
+state.equip,state.prev,last._pid=nil,nil,nil
+onSave()
+elseif last._pid==nil then
+if not state.pets[d.petId or ""]then state.prev=d.petId end
+putPid(d,state.equip)
+changed=true
+elseif d.petId ~=last._pid.v then
+if d.petId==state.prev or state.pets[d.petId or ""]then
+putPid(d,state.equip)
+else
+state.equip,state.prev,last._pid=nil,nil,nil
+onSave()
+end
+changed=true
+end
+end
+if next(state.own)~=nil then
+local owned=tbl(d,"owned")
+for k,g in pairs(state.own)do
+local c=owned[k]
+if c==nil or(tonumber(c)or 0)< g then
+owned[k]=g
+changed=true
+end
+end
+if next(state.vonly)~=nil then
+local lv=tbl(d,"lv")
+for k in pairs(state.vonly)do
+if lv[k]==nil and state.lvl[k]then
+lv[k]=state.lvl[k]
+changed=true
+end
+end
+end
+end
+if next(state.fskinUn)~=nil then
+local un=tbl(d,"fskinUn")
+for s in pairs(state.fskinUn)do
+if un[s]~=true then
+un[s]=true
+changed=true
+end
+end
+end
+if next(state.fwear)~=nil then
+local worn=tbl(d,"fskin")
+for c,s in pairs(state.fwear)do
+local want=s or nil
+if worn[c]~=want then
+worn[c]=want
+changed=true
+end
+end
+end
+if state.paidOk and d.paidOk ~=true then
+if state.paidOkBase==nil then
+if d.paidOk==nil then state.paidOkBase="nil" else state.paidOkBase=d.paidOk end
+end
+d.paidOk=true
+changed=true
+end
+for t,m in pairs(state.marks)do
+local dt=tbl(d,t)
+for k,v in pairs(m)do
+if(tonumber(dt[k])or 0)< v then
+dt[k]=v
+changed=true
+end
+end
+end
+if next(state.passes)~=nil then
+local po=tbl(d,"passOwn")
+for k in pairs(state.passes)do
+if po[k]~=true then
+po[k]=true
+changed=true
+end
+if cfg.isRandom and cfg.isRandom(k)and po.randomAllowed ~=true then
+po.randomAllowed=true
+last._ra=true
+changed=true
+end
+end
+end
+if state.crownDay and(tonumber(d.crownClaimDay)or -1)< state.crownDay then
+d.crownClaimDay=state.crownDay
+changed=true
+end
+if state.giftFree and cfg.giftKeys then
+last.giftLast=last.giftLast or{}
+last.giftReal=last.giftReal or{}
+local gt=tbl(d,"giftTokens")
+for _,k in ipairs(cfg.giftKeys)do
+local cur=tonumber(gt[k])or 0
+if cur ~=last.giftLast[k]then
+last.giftReal[k]=cur
+last.giftLast[k]=cur + GIFT_FREE
+gt[k]=cur + GIFT_FREE
+changed=true
+end
+end
+end
+if next(state.lvx)~=nil then
+local lv,cx=tbl(d,"lv"),tbl(d,"cxp")
+for k,v in pairs(state.lvx)do
+local cur=tonumber(lv[k])or 0
+if cur > v and not state.vonly[k]then
+state.lvx[k],state.cxpx[k],state.lvBase[k],state.cxpBase[k]=nil,nil,nil,nil
+onSave()
+else
+if cur ~=v then
+lv[k]=v
+changed=true
+end
+local x=state.cxpx[k]or 0
+if cx[k]~=x then
+cx[k]=x
+changed=true
+end
+end
+end
+end
+if next(state.ms)~=nil then
+local ms=tbl(d,"ms")
+for id in pairs(state.ms)do
+if not ms[id]then
+ms[id]=true
+changed=true
+end
+end
+end
+if state.vpity then
+local p=tbl(d,"pity")
+if p.mythic ~=state.vpity then
+state.pityBase=tonumber(p.mythic)or false
+p.mythic=state.vpity
+changed=true
+end
+end
+if next(state.medalx)~=nil then
+local md=tbl(d,"medals")
+for k,v in pairs(state.medalx)do
+if(tonumber(md[k])or 0)< v then
+state.medalBase[k]=tonumber(md[k])or false
+md[k]=v
+changed=true
+end
+end
+end
+if next(state.evo)~=nil then
+local e=tbl(d,"evo")
+for k in pairs(state.evo)do
+if e[k]~=true then
+e[k]=true
+changed=true
+end
+end
+end
+if state.scrollInf then
+local sc=tbl(d,"scrolls")
+local cur=tonumber(sc.s)or 0
+if cur ~=last.scrollShown then
+last.scrollReal=cur
+last.scrollShown=INF_SCROLLS
+sc.s=INF_SCROLLS
+changed=true
+end
+end
+if next(state.gear)~=nil then
+local g=tbl(d,"gear")
+for id,it in pairs(state.gear)do
+if g[id]~=it then
+g[id]=it
+changed=true
+end
+end
+end
+if next(state.geq)~=nil then
+local eq=tbl(d,"equip")
+for ch,slots in pairs(state.geq)do
+local list=eq[ch]
+if type(list)~="table" then
+list={}
+eq[ch]=list
+end
+for s,gid in pairs(slots)do
+local slot=tonumber(s)
+if slot and list[slot]~=gid then
+for i=1,slot - 1 do
+if list[i]==nil then list[i]="" end
+end
+list[slot]=gid
+changed=true
+end
+end
+end
+end
+if next(state.crests)~=nil then
+local cr=tbl(d,"crests")
+for k,c in pairs(state.crests)do
+if cr[k]~=c then
+cr[k]=c
+changed=true
+end
+end
+end
+if state.cpend and d.crestPending==nil then
+d.crestPending={k=state.cpend.k,c=state.cpend.c}
+changed=true
+end
+if next(state.pstar)~=nil and type(d.petBag)=="table" then
+for id,st in pairs(state.pstar)do
+local rec=d.petBag[id]
+if type(rec)=="table" and not state.pets[id]and(tonumber(rec.st)or 0)< st then
+rec.st=st
+changed=true
+end
+end
+end
+local slotKey=tostring(d.teamSlot or 1)
+if d.team ~=last._team then
+local st=state.slotTeams[slotKey]
+if state.team and(sameList(d.team,state.sent)or sameList(d.team,state.team))then
+if not st then
+state.slotTeams[slotKey]={team=table.clone(state.team),sent=table.clone(state.sent),dis=table.clone(state.disguise)}
+onSave()
+end
+local t=table.clone(state.team)
+d.team=t
+last._team=t
+changed=true
+elseif st and(sameList(d.team,st.sent)or sameList(d.team,st.team))then
+state.team,state.sent=table.clone(st.team),table.clone(st.sent)
+for k in pairs(state.disguise)do state.disguise[k]=nil end
+for k,v in pairs(st.dis)do state.disguise[k]=v end
+local t=table.clone(st.team)
+d.team=t
+last._team=t
+onSave()
+changed=true
+elseif(function()
+for _,k in ipairs(type(d.team)=="table" and d.team or{})do
+if state.vonly[k]then return true end
+end
+return false
+end)()then
+last._team=d.team
+elseif state.team then
+last._realTeam=state.sent and table.clone(state.sent)or last._realTeam
+state.team,state.sent,last._team=nil,nil,nil
+for k in pairs(state.disguise)do state.disguise[k]=nil end
+if st then state.slotTeams[slotKey]=nil end
+onSave()
+changed=true
+end
+end
+if type(d.teams)=="table" then
+for k,st in pairs(state.slotTeams)do
+local s=tonumber(k)
+if s and sameList(d.teams[s],st.sent)then
+d.teams[s]=table.clone(st.team)
+changed=true
+end
+end
+end
+if not state.team and type(d.team)=="table" then
+local vis=false
+for _,k in ipairs(d.team)do
+if state.vonly[k]then vis=true break end
+end
+if not vis then last._realTeam=table.clone(d.team)end
+end
+return d,changed
+end
+function L.add(f,n)
+local d=L.sync()
+if not d then return nil end
+local before=num(d,f)
+local want=clampF(f,before + n)
+put(d,f,want)
+state.vis[f]=(state.vis[f]or 0)+(want - before)
+onSave()
+return want
+end
+function L.track(fn)
+local d=L.sync()
+if not d then return nil end
+local fields={"capSpins","petEggs","beastEggs","winterEggs"}
+for _,k in ipairs(cfg.skinKeys)do table.insert(fields,"psk_" .. k)end
+local before={}
+for _,f in ipairs(fields)do before[f]=num(d,f)end
+local onBefore=cloneOn(d)
+local r=table.pack(fn(d))
+for _,f in ipairs(fields)do
+local diff=num(d,f)- before[f]
+if diff ~=0 then
+state.vis[f]=(state.vis[f]or 0)+ diff
+last[f]=num(d,f)
+end
+end
+local onNow=type(d.petSkinOn)=="table" and d.petSkinOn or{}
+local pets={}
+for pet in pairs(onBefore)do pets[pet]=true end
+for pet in pairs(onNow)do pets[pet]=true end
+for pet in pairs(pets)do
+if onBefore[pet]~=onNow[pet]then
+state.wear[pet]=onNow[pet]or false
+end
+end
+last._on=d.petSkinOn
+onSave()
+return table.unpack(r,1,r.n)
+end
+function L.rehome(d,resId,key)
+local bag=d.petBag
+local rec=bag[resId]
+local newId
+repeat
+newId="p" ..(900000 + state.seq)
+state.seq=state.seq + 1
+until bag[newId]==nil
+bag[resId]=nil
+bag[newId]=rec
+state.pets[newId]=rec
+state.index[key]=true
+onSave()
+return newId
+end
+function L.equip(id)
+local d=L.sync()
+if not d or not state.pets[id]then return false end
+if not state.equip and not state.pets[d.petId or ""]then state.prev=d.petId end
+state.equip=id
+putPid(d,id)
+onSave()
+return true
+end
+function L.clearEquip(d)
+if state.equip then
+local prev=state.prev
+pcall(function()d.petId=prev end)
+state.equip,state.prev,last._pid=nil,nil,nil
+onSave()
+end
+end
+function L.removePet(d,id)
+if state.equip==id then L.clearEquip(d)end
+if type(d.petBag)=="table" then d.petBag[id]=nil end
+state.pets[id]=nil
+onSave()
+end
+local function bestLevel(d)
+local m=1
+if type(d.lv)=="table" then
+for k,v in pairs(d.lv)do
+if not state.vonly[k]and type(v)=="number" and v > m then m=v end
+end
+end
+return math.floor(m)
+end
+function L.grantFighter(d,key,toGrade)
+local owned=tbl(d,"owned")
+local cur=owned[key]
+local result
+if cur==nil then
+state.vonly[key]=true
+state.lvl[key]=state.lvl[key]or bestLevel(d)
+local g=math.clamp(math.floor(toGrade or 0),0,maxGrade)
+state.own[key]=math.max(state.own[key]or 0,g)
+owned[key]=state.own[key]
+local lv=tbl(d,"lv")
+if lv[key]==nil then lv[key]=state.lvl[key]end
+result="new"
+else
+local c=tonumber(cur)or 0
+local want=math.min(maxGrade,math.floor(toGrade or(c + 1)))
+if want <=c then
+result="max"
+else
+if not state.vonly[key]and state.base[key]==nil then state.base[key]=c end
+state.own[key]=want
+owned[key]=want
+result="grade"
+end
+end
+onSave()
+return result
+end
+function L.unlockFighterSkin(d,skin)
+local un=tbl(d,"fskinUn")
+if un[skin]==true and not state.fskinUn[skin]then return false end
+state.fskinUn[skin]=true
+un[skin]=true
+onSave()
+return true
+end
+function L.wearFighterSkin(d,char,skin)
+local worn=tbl(d,"fskin")
+if state.fwearBase[char]==nil then state.fwearBase[char]=worn[char]or false end
+state.fwear[char]=skin or false
+worn[char]=skin or nil
+onSave()
+end
+function L.mark(d,t,k)
+local dt=tbl(d,t)
+state.marks[t]=state.marks[t]or{}
+state.markBase[t]=state.markBase[t]or{}
+if state.markBase[t][k]==nil then
+state.markBase[t][k]=tonumber(dt[k])or false
+end
+local v=(tonumber(dt[k])or 0)+ 1
+state.marks[t][k]=v
+dt[k]=v
+onSave()
+return v
+end
+function L.setCrest(d,key,crest)
+local cr=tbl(d,"crests")
+if state.crestBase[key]==nil then state.crestBase[key]=cr[key]or false end
+state.crests[key]=crest
+cr[key]=crest
+onSave()
+end
+function L.dropCrest(d,key)
+if state.crests[key]==nil then return end
+local cr=tbl(d,"crests")
+cr[key]=state.crestBase[key]or nil
+state.crests[key],state.crestBase[key]=nil,nil
+onSave()
+end
+function L.setCrestPending(d,key,crest)
+state.cpend={k=key,c=crest}
+d.crestPending={k=key,c=crest}
+onSave()
+end
+function L.clearCrestPending(d)
+local p=d.crestPending
+if state.cpend and type(p)=="table" and p.k==state.cpend.k and p.c==state.cpend.c then
+d.crestPending=nil
+end
+state.cpend=nil
+onSave()
+end
+function L.starPet(d,id,st)
+if state.pets[id]then
+state.pets[id].st=st
+else
+local rec=type(d.petBag)=="table" and d.petBag[id]
+if type(rec)~="table" then return false end
+if state.pstarBase[id]==nil then state.pstarBase[id]=tonumber(rec.st)or false end
+state.pstar[id]=st
+rec.st=st
+end
+onSave()
+return true
+end
+function L.setLevel(d,key,lv,cxp)
+local lvT,cxT=tbl(d,"lv"),tbl(d,"cxp")
+if state.lvx[key]==nil then
+state.lvBase[key]=tonumber(lvT[key])or false
+state.cxpBase[key]=tonumber(cxT[key])or false
+end
+state.lvx[key]=lv
+state.cxpx[key]=cxp
+if state.vonly[key]then state.lvl[key]=lv end
+lvT[key]=lv
+cxT[key]=cxp
+onSave()
+end
+function L.pityNow(d)
+if state.vpity then return state.vpity end
+local p=type(d.pity)=="table" and tonumber(d.pity.mythic)or 0
+return math.max(0,math.floor(p or 0))
+end
+function L.setPity(d,v)
+local p=tbl(d,"pity")
+if state.pityBase==nil then state.pityBase=tonumber(p.mythic)or false end
+state.vpity=math.max(0,math.floor(v))
+p.mythic=state.vpity
+onSave()
+end
+function L.giveMedal(d,key)
+local md=tbl(d,"medals")
+local cur=tonumber(md[key])or 0
+if state.medalBase[key]==nil then state.medalBase[key]=(md[key]~=nil)and cur or false end
+state.medalx[key]=cur + 1
+md[key]=cur + 1
+onSave()
+return cur + 1
+end
+function L.markMilestone(d,id)
+state.ms[id]=true
+tbl(d,"ms")[id]=true
+onSave()
+end
+function L.awaken(d,key)
+state.evo[key]=true
+tbl(d,"evo")[key]=true
+onSave()
+end
+local function restoreScrolls(d)
+local sc=d and type(d.scrolls)=="table" and d.scrolls
+if sc and last.scrollShown and sc.s==last.scrollShown then sc.s=last.scrollReal end
+last.scrollShown,last.scrollReal=nil,nil
+end
+function L.setScrollInf(on)
+state.scrollInf=on and true or nil
+if not on then restoreScrolls(getData())end
+end
+function L.addGear(d,item)
+local g=tbl(d,"gear")
+local id
+repeat
+state.gseq=(state.gseq or 0)+ 1
+id="zg" .. state.gseq
+until g[id]==nil
+state.gear[id]=item
+g[id]=item
+onSave()
+return id
+end
+local function slotList(d,ch)
+local eq=tbl(d,"equip")
+local list=eq[ch]
+if type(list)~="table" then
+list={}
+eq[ch]=list
+end
+return list
+end
+function L.visualSlot(ch,slot)
+local s=state.geq[ch]
+return s and s[tostring(slot)]or nil
+end
+function L.unequipGear(d,ch,slot)
+local k=tostring(slot)
+local s=state.geq[ch]
+if not(s and s[k])then return false end
+local list=slotList(d,ch)
+local base=state.geqBase[ch]and state.geqBase[ch][k]
+list[slot]=(type(base)=="string" and base)or ""
+s[k]=nil
+if state.geqBase[ch]then state.geqBase[ch][k]=nil end
+if next(s)==nil then state.geq[ch]=nil end
+onSave()
+return true
+end
+function L.equipGear(d,ch,slot,gid)
+for c,s in pairs(state.geq)do
+for k,id in pairs(s)do
+if id==gid then L.unequipGear(d,c,tonumber(k))end
+end
+end
+local k=tostring(slot)
+local list=slotList(d,ch)
+state.geq[ch]=state.geq[ch]or{}
+state.geqBase[ch]=state.geqBase[ch]or{}
+if state.geq[ch][k]==nil then state.geqBase[ch][k]=list[slot]or "" end
+state.geq[ch][k]=gid
+for i=1,slot - 1 do
+if list[i]==nil then list[i]="" end
+end
+list[slot]=gid
+onSave()
+end
+function L.removeGear(d,gid)
+for c,s in pairs(state.geq)do
+for k,id in pairs(s)do
+if id==gid then L.unequipGear(d,c,tonumber(k))end
+end
+end
+if type(d.gear)=="table" then d.gear[gid]=nil end
+state.gear[gid]=nil
+onSave()
+end
+function L.giftReal(key)
+return(last.giftReal and last.giftReal[key])or 0
+end
+local function restoreGifts(d)
+local gt=d and type(d.giftTokens)=="table" and d.giftTokens
+if gt and last.giftLast then
+for k,v in pairs(last.giftLast)do
+if gt[k]==v then gt[k]=(last.giftReal and last.giftReal[k])or nil end
+end
+end
+last.giftLast,last.giftReal=nil,nil
+end
+function L.setGiftFree(on)
+state.giftFree=on and true or nil
+if not on then restoreGifts(getData())end
+end
+function L.vipDay(d,day)
+if state.crownBase==nil then state.crownBase=tonumber(d.crownClaimDay)or false end
+state.crownDay=day
+d.crownClaimDay=day
+onSave()
+end
+function L.setPaidOk(on)
+state.paidOk=on and true or nil
+if not on then
+local d=getData()
+if d and state.paidOkBase ~=nil then
+local b=state.paidOkBase
+if b=="nil" then b=nil end
+pcall(function()d.paidOk=b end)
+end
+state.paidOkBase=nil
+end
+onSave()
+end
+function L.grantPass(d,key)
+local po=tbl(d,"passOwn")
+if po[key]==true and not state.passes[key]then return false end
+state.passes[key]=true
+po[key]=true
+onSave()
+return true
+end
+function L.revokePasses(d)
+if d and type(d.passOwn)=="table" then
+for k in pairs(state.passes)do d.passOwn[k]=nil end
+if last._ra then d.passOwn.randomAllowed=nil end
+end
+last._ra=nil
+table.clear(state.passes)
+onSave()
+end
+function L.keepVis(f,n)
+local cur=state.vis[f]or 0
+if n > 0 and cur >=n then return nil end
+return L.add(f,n - cur)
+end
+function L.standIns(d,team,byRarity,prev)
+local inTeam={}
+for _,k in ipairs(team)do inTeam[k]=true end
+local owned=(cfg.serverOwned and cfg.serverOwned())or(type(d.owned)=="table" and d.owned)or{}
+local used={}
+local function free(k)
+return type(k)=="string" and owned[k]~=nil and not state.vonly[k]and not inTeam[k]and not used[k]
+and not(cfg.isAway and cfg.isAway(d,k))
+end
+local spare={}
+for _,k in ipairs(type(prev)=="table" and prev or{})do
+if free(k)then table.insert(spare,k)end
+end
+local pool={}
+for i=#byRarity,1,-1 do
+if free(byRarity[i])then table.insert(pool,byRarity[i])end
+end
+local function take(list)
+for _,k in ipairs(list)do
+if free(k)then return k end
+end
+end
+local out,disguise={},{}
+for i,k in ipairs(team)do
+if state.vonly[k]then
+local s=(type(prev)=="table" and free(prev[i])and prev[i])or take(spare)or take(pool)
+if s then
+used[s]=true
+table.insert(out,s)
+disguise[s]=k
+else
+L.short=(L.short or 0)+ 1
+end
+else
+table.insert(out,k)
+end
+end
+return out,disguise
+end
+function L.serverTeam()
+if state.team and state.sent then return state.sent end
+return last._realTeam
+end
+function L.saveSlot(slot,team,sent,disguise)
+state.slotTeams[tostring(slot or 1)]={team=table.clone(team),sent=table.clone(sent),dis=table.clone(disguise)}
+onSave()
+end
+function L.dropSlot(slot)
+if state.slotTeams[tostring(slot or 1)]then
+state.slotTeams[tostring(slot or 1)]=nil
+onSave()
+end
+end
+function L.slotTeam(slot)return state.slotTeams[tostring(slot or 1)]end
+function L.setTeam(team,sent,disguise,slot)
+state.team=table.clone(team)
+state.sent=table.clone(sent)
+for k in pairs(state.disguise)do state.disguise[k]=nil end
+for k,v in pairs(disguise)do state.disguise[k]=v end
+last._team=nil
+if slot then L.saveSlot(slot,team,sent,disguise)end
+onSave()
+end
+function L.clearTeam(slot)
+if slot then L.dropSlot(slot)end
+if state.team or next(state.disguise)~=nil then
+state.team,state.sent,last._team=nil,nil,nil
+for k in pairs(state.disguise)do state.disguise[k]=nil end
+onSave()
+end
+end
+function L.reset()
+local d=getData()
+if d then
+for f,delta in pairs(state.vis)do
+if last[f]~=nil and d[f]==last[f]then
+put(d,f,clampF(f,num(d,f)- delta))
+end
+end
+if next(state.wear)~=nil and type(d.petSkinOn)=="table" then
+local on=cloneOn(d)
+for pet,skin in pairs(state.wear)do
+if skin and on[pet]==skin then on[pet]=nil end
+end
+putOn(d,on)
+end
+if state.equip then L.clearEquip(d)end
+if type(d.petBag)=="table" then
+for id in pairs(state.pets)do d.petBag[id]=nil end
+end
+if type(d.owned)=="table" then
+for k in pairs(state.vonly)do d.owned[k]=nil end
+for k,g in pairs(state.base)do
+if d.owned[k]~=nil then d.owned[k]=g end
+end
+end
+if type(d.lv)=="table" then
+for k in pairs(state.vonly)do d.lv[k]=nil end
+end
+if type(d.fskinUn)=="table" then
+for s in pairs(state.fskinUn)do d.fskinUn[s]=nil end
+end
+if type(d.fskin)=="table" then
+for c in pairs(state.fwear)do d.fskin[c]=state.fwearBase[c]or nil end
+end
+if state.team and state.sent then d.team=table.clone(state.sent)end
+if type(d.teams)=="table" then
+for k,st in pairs(state.slotTeams)do
+local s=tonumber(k)
+if s and sameList(d.teams[s],st.team)then d.teams[s]=table.clone(st.sent)end
+end
+end
+for t,base in pairs(state.markBase)do
+if type(d[t])=="table" then
+for k,b in pairs(base)do d[t][k]=b or nil end
+end
+end
+if type(d.passOwn)=="table" then
+for k in pairs(state.passes)do d.passOwn[k]=nil end
+if last._ra then d.passOwn.randomAllowed=nil end
+end
+if state.crownBase ~=nil then d.crownClaimDay=state.crownBase or nil end
+if state.paidOkBase ~=nil then
+local b=state.paidOkBase
+if b=="nil" then b=nil end
+d.paidOk=b
+end
+if type(d.crests)=="table" then
+for k in pairs(state.crests)do d.crests[k]=state.crestBase[k]or nil end
+end
+if state.cpend then L.clearCrestPending(d)end
+restoreGifts(d)
+restoreScrolls(d)
+for k,v in pairs(state.lvx)do
+if type(d.lv)=="table" and d.lv[k]==v then d.lv[k]=state.lvBase[k]or nil end
+if type(d.cxp)=="table" and d.cxp[k]==state.cxpx[k]then d.cxp[k]=state.cxpBase[k]or nil end
+end
+if type(d.evo)=="table" then
+for k in pairs(state.evo)do d.evo[k]=nil end
+end
+if type(d.ms)=="table" then
+for id in pairs(state.ms)do d.ms[id]=nil end
+end
+if state.vpity and type(d.pity)=="table" and d.pity.mythic==state.vpity then
+d.pity.mythic=state.pityBase or nil
+end
+if type(d.medals)=="table" then
+for k,v in pairs(state.medalx)do
+if d.medals[k]==v then d.medals[k]=state.medalBase[k]or nil end
+end
+end
+for ch,s in pairs(state.geq)do
+for k in pairs(s)do L.unequipGear(d,ch,tonumber(k))end
+end
+if type(d.gear)=="table" then
+for id in pairs(state.gear)do d.gear[id]=nil end
+end
+if type(d.petBag)=="table" then
+for id in pairs(state.pstar)do
+local rec=d.petBag[id]
+if type(rec)=="table" then rec.st=state.pstarBase[id]or nil end
+end
+end
+end
+state.cpend=nil
+local keepPaidOk=state.paidOk
+state.paidOkBase=nil
+for _,t in ipairs({state.vis,state.wear,state.pets,state.index,state.own,state.vonly,
+state.base,state.lvl,state.fskinUn,state.fwear,state.fwearBase,state.disguise,
+state.marks,state.markBase,state.passes,state.crests,state.crestBase,state.pstar,
+state.pstarBase,state.lvx,state.cxpx,state.lvBase,state.cxpBase,state.evo,state.ms,
+state.medalx,state.medalBase,
+state.gear,state.geq,state.geqBase,last})do
+for k in pairs(t)do t[k]=nil end
+end
+state.equip,state.prev,state.team,state.sent=nil,nil,nil,nil
+for k in pairs(state.slotTeams)do state.slotTeams[k]=nil end
+state.vpity,state.pityBase=nil,nil
+state.crownDay,state.crownBase=nil,nil
+state.paidOk=keepPaidOk
+onSave()
+end
+return L
+end
+local function main()
+local RS=game:GetService("ReplicatedStorage")
+local Players=game:GetService("Players")
+local UIS=game:GetService("UserInputService")
+local HttpService=game:GetService("HttpService")
+local lp=Players.LocalPlayer
+local myId=lp.UserId
+local FILE="ZysumeGemFx2_" .. tostring(myId).. ".json"
+local env=(getgenv and getgenv())or _G
+local function has(f)return type(f)=="function" end
+local fsOK=has(writefile)and has(readfile)and has(isfile)
+local setclip=(has(setclipboard)and setclipboard)or(has(toclipboard)and toclipboard)or nil
+local function identity()
+if has(getthreadidentity)then
+local ok,v=pcall(getthreadidentity)
+if ok then return v end
+end
+return "n/a"
+end
+local clientF=RS:WaitForChild("Client",10)
+local sharedF=RS:WaitForChild("Shared",10)
+assert(clientF and sharedF,"ReplicatedStorage.Client / Shared not found: this is not the expected game")
+local function load(folder,name)
+env.ZysumeGemFxStep="require " .. name
+local scr=folder:FindFirstChild("Screens")
+local m=folder:FindFirstChild(name)or(scr and scr:FindFirstChild(name))or folder:FindFirstChild(name,true)
+or folder:WaitForChild(name,3)
+assert(m,"missing module " .. name)
+return require(m)
+end
+local UI=load(clientF,"UI")
+local PlayerData=load(clientF,"PlayerData")
+local Field=load(clientF,"Field")
+local Defs=load(sharedF,"Defs")
+local Raid=load(sharedF,"Raid")
+local Pets=load(sharedF,"Pets")
+local Net=load(sharedF,"Net")
+local Balance=load(sharedF,"Balance")
+local Purchase=load(clientF,"Purchase")
+local okShopUI,ShopUI=pcall(load,clientF,"ShopUI")
+if not okShopUI then ShopUI=nil end
+local function optional(folder,name)
+local ok,m=pcall(load,folder,name)
+return ok and m or nil
+end
+local Crests=optional(sharedF,"Crests")
+local PetView=optional(clientF,"PetView")
+local MoreUI=optional(clientF,"MoreUI")
+local BattleClock=optional(clientF,"BattleClock")
+local Equip,Meta
+do
+local function quick(name)
+local m=sharedF:FindFirstChild(name)
+if not m then return nil end
+env.ZysumeGemFxStep="require " .. name .. " (3 s max)"
+local res,done=nil,false
+task.spawn(function()
+local okQ,r=pcall(require,m)
+if okQ then res=r end
+done=true
+end)
+local t0=os.clock()
+while not done and os.clock()- t0 < 3 do task.wait()end
+if not done then print("[ZysumeGemFx] module " .. name .. " did not load in 3 s: its features are off")end
+return res
+end
+Equip,Meta=quick("Equip"),quick("Meta")
+end
+local token={}
+env.ZysumeGemFxToken=token
+local function fmt(n)
+local v=math.floor(n or 0)
+local s=tostring(math.abs(v)):reverse():gsub("(%d%d%d)","%1,"):reverse()
+if s:sub(1,1)=="," then s=s:sub(2)end
+return(v < 0 and "-" or "").. s
+end
+local logbuf={}
+local function dlog(msg)
+logbuf[#logbuf + 1]=("[%7.1f] %s"):format(os.clock()% 100000,tostring(msg))
+if #logbuf > 300 then table.remove(logbuf,1)end
+end
+local caught,fwd={},{}
+local identityLogged=false
+local disguisedCount=0
+local state={
+vis={},wear={},pets={},index={},seq=0,
+own={},vonly={},base={},lvl={},
+fskinUn={},fwear={},fwearBase={},disguise={},
+marks={},markBase={},passes={},
+crests={},crestBase={},pstar={},pstarBase={},
+lvx={},cxpx={},lvBase={},cxpBase={},evo={},ms={},medalx={},medalBase={},
+gear={},geq={},geqBase={},gseq=0,
+opt={},
+vfrags={},
+slotTeams={},
+uid=myId,
+sv=2,
+}
+env.ZysumeGemFxStep="load saved state"
+local loadedFrom="nothing saved"
+local autoloadMsg=nil
+do
+local saved=env.ZysumeGemFxState
+if type(saved)=="table" and saved.uid ~=nil and saved.uid ~=myId then saved=nil end
+if type(saved)=="table" and saved.sv ~=2 then saved=nil end
+if type(saved)=="table" then loadedFrom="this session" end
+if type(saved)~="table" and fsOK then
+local okR,errR=pcall(function()
+local OLD_FILE="ZysumeGemFx_" .. tostring(myId).. ".json"
+if isfile(FILE)then
+saved=HttpService:JSONDecode(readfile(FILE))
+loadedFrom="file " .. FILE
+elseif isfile(OLD_FILE)then
+saved=HttpService:JSONDecode(readfile(OLD_FILE))
+loadedFrom="old save " .. OLD_FILE .. " (team part started fresh)"
+elseif isfile(LEGACY_FILE)then
+local old=HttpService:JSONDecode(readfile(LEGACY_FILE))
+if type(old)=="table" and old._movedTo==nil and(old.uid==nil or old.uid==myId)then
+saved=old
+env.ZysumeGemFxLegacyMove=true
+loadedFrom="old shared file (moved to " .. FILE .. ")"
+end
+end
+end)
+if type(saved)=="table" and saved.uid ~=nil and saved.uid ~=myId then
+saved=nil
+loadedFrom="nothing (that file belongs to another account)"
+end
+if not okR then
+loadedFrom="file unreadable"
+end
+elseif not fsOK then
+end
+if type(saved)=="table" then
+if type(saved.vis)~="table" and type(saved.wear)~="table" then
+saved={vis=saved,wear={}}
+end
+if saved.sv ~=2 then
+saved.team,saved.sent,saved.disguise,saved.slotTeams=nil,nil,nil,nil
+local lastT=env.ZysumeGemFxLast
+if type(lastT)=="table" then lastT._team,lastT._realTeam=nil,nil end
+end
+local function each(t)return pairs(type(t)=="table" and t or{})end
+local function isChar(k)return type(k)=="string" and Defs.Chars[k]~=nil end
+for f,v in each(saved.vis)do
+if type(f)=="string" and type(v)=="number" and v==v then state.vis[f]=v end
+end
+for pet,skin in each(saved.wear)do
+if type(pet)=="string" and(skin==false or(type(skin)=="string" and Pets.Skins[skin]))then
+state.wear[pet]=skin
+end
+end
+for id,rec in each(saved.pets)do
+if type(id)=="string" and type(rec)=="table" and type(rec.k)=="string"
+and Pets.Defs[rec.k]and type(rec.s)=="table" then
+state.pets[id]=rec
+end
+end
+for k in each(saved.index)do
+if type(k)=="string" and Pets.Defs[k]then state.index[k]=true end
+end
+if type(saved.seq)=="number" and saved.seq >=0 then state.seq=math.floor(saved.seq)end
+if type(saved.equip)=="string" and state.pets[saved.equip]then
+state.equip=saved.equip
+if type(saved.prev)=="string" then state.prev=saved.prev end
+end
+for k,g in each(saved.own)do
+if isChar(k)and type(g)=="number" then state.own[k]=math.clamp(math.floor(g),0,Balance.MaxGrade or 5)end
+end
+for k in each(saved.vonly)do
+if state.own[k]~=nil then state.vonly[k]=true end
+end
+for k,g in each(saved.base)do
+if isChar(k)and type(g)=="number" then state.base[k]=g end
+end
+for k,v in each(saved.lvl)do
+if isChar(k)and type(v)=="number" then state.lvl[k]=math.max(1,math.floor(v))end
+end
+for s in each(saved.fskinUn)do
+if type(s)=="string" and Defs.FighterSkins[s]then state.fskinUn[s]=true end
+end
+for c,s in each(saved.fwear)do
+if isChar(c)and(s==false or(type(s)=="string" and Defs.FighterSkins[s]and Defs.FighterSkins[s].char==c))then
+state.fwear[c]=s
+end
+end
+for c,s in each(saved.fwearBase)do
+if isChar(c)and(s==false or type(s)=="string")then state.fwearBase[c]=s end
+end
+local function charList(t)
+if type(t)~="table" then return nil end
+local out={}
+for _,k in ipairs(t)do
+if not isChar(k)then return nil end
+table.insert(out,k)
+end
+return out
+end
+local MARKS={packs=true,bundles=true}
+for t,m in each(saved.marks)do
+if MARKS[t]and type(m)=="table" then
+state.marks[t]={}
+for k,v in pairs(m)do
+if type(k)=="string" and type(v)=="number" then state.marks[t][k]=v end
+end
+end
+end
+for t,m in each(saved.markBase)do
+if MARKS[t]and type(m)=="table" then
+state.markBase[t]={}
+for k,v in pairs(m)do
+if type(k)=="string" and(v==false or type(v)=="number")then state.markBase[t][k]=v end
+end
+end
+end
+for k in each(saved.passes)do
+if Defs.PassByKey and Defs.PassByKey[k]then state.passes[k]=true end
+end
+state.crownDay=tonumber(saved.crownDay)
+if state.crownDay and(saved.crownBase==false or type(saved.crownBase)=="number")then state.crownBase=saved.crownBase end
+local function isCrest(c)return Crests ~=nil and type(c)=="string" and Crests.Defs[c]~=nil end
+for k,c in each(saved.crests)do
+if isChar(k)and isCrest(c)then state.crests[k]=c end
+end
+for k,c in each(saved.crestBase)do
+if isChar(k)and(c==false or isCrest(c))then state.crestBase[k]=c end
+end
+if type(saved.cpend)=="table" and isChar(saved.cpend.k)and isCrest(saved.cpend.c)then
+state.cpend={k=saved.cpend.k,c=saved.cpend.c}
+end
+for id,st in each(saved.pstar)do
+if type(id)=="string" and type(st)=="number" then state.pstar[id]=math.clamp(math.floor(st),0,Pets.MaxStars or 5)end
+end
+for id,st in each(saved.pstarBase)do
+if type(id)=="string" and(st==false or type(st)=="number")then state.pstarBase[id]=st end
+end
+for k,v in each(saved.lvx)do
+if isChar(k)and type(v)=="number" then state.lvx[k]=math.max(1,math.floor(v))end
+end
+for k,v in each(saved.cxpx)do
+if state.lvx[k]and type(v)=="number" then state.cxpx[k]=math.max(0,math.floor(v))end
+end
+for k,v in each(saved.lvBase)do
+if isChar(k)and(v==false or type(v)=="number")then state.lvBase[k]=v end
+end
+for k,v in each(saved.cxpBase)do
+if isChar(k)and(v==false or type(v)=="number")then state.cxpBase[k]=v end
+end
+for k in each(saved.evo)do
+if isChar(k)then state.evo[k]=true end
+end
+for id in each(saved.ms)do
+if type(id)=="string" then state.ms[id]=true end
+end
+for k,v in each(saved.opt)do
+if type(k)=="string" and type(v)=="boolean" then state.opt[k]=v end
+end
+for map,n in each(saved.vfrags)do
+if type(map)=="string" and tonumber(n)and n > 0 then state.vfrags[map]=math.floor(n)end
+end
+if type(saved.vpity)=="number" and saved.vpity >=0 then
+state.vpity=math.floor(saved.vpity)
+if saved.pityBase==false or type(saved.pityBase)=="number" then state.pityBase=saved.pityBase end
+end
+for k,v in each(saved.medalx)do
+if isChar(k)and type(v)=="number" then state.medalx[k]=math.max(0,math.floor(v))end
+end
+for k,v in each(saved.medalBase)do
+if state.medalx[k]and(v==false or type(v)=="number")then state.medalBase[k]=v end
+end
+if Equip then
+for id,it in each(saved.gear)do
+if type(id)=="string" and id:match("^zg%d+$")and type(it)=="table"
+and Equip.Def(it.t)and type(it.s)=="table" then
+it.r=tonumber(it.r)or Equip.Def(it.t).r
+it.l=tonumber(it.l)or 0
+state.gear[id]=it
+end
+end
+for ch,s in each(saved.geq)do
+if isChar(ch)and type(s)=="table" then
+for k,id in pairs(s)do
+if tonumber(k)and state.gear[id]then
+state.geq[ch]=state.geq[ch]or{}
+state.geq[ch][tostring(k)]=id
+end
+end
+end
+end
+for ch,s in each(saved.geqBase)do
+if state.geq[ch]and type(s)=="table" then
+state.geqBase[ch]={}
+for k,id in pairs(s)do
+if state.geq[ch][tostring(k)]and type(id)=="string" then state.geqBase[ch][tostring(k)]=id end
+end
+end
+end
+if type(saved.gseq)=="number" and saved.gseq >=0 then state.gseq=math.floor(saved.gseq)end
+end
+local team,sent=charList(saved.team),charList(saved.sent)
+if team and sent then
+state.team,state.sent=team,sent
+for real,vis in each(saved.disguise)do
+if isChar(real)and isChar(vis)then state.disguise[real]=vis end
+end
+end
+for slot,st in each(saved.slotTeams)do
+local t2=type(st)=="table" and charList(st.team)
+local s2=type(st)=="table" and charList(st.sent)
+if tonumber(slot)and t2 and s2 then
+local dis={}
+for real,vis in each(st.dis)do
+if isChar(real)and isChar(vis)then dis[real]=vis end
+end
+state.slotTeams[tostring(slot)]={team=t2,sent=s2,dis=dis}
+end
+end
+end
+end
+env.ZysumeGemFxLast=env.ZysumeGemFxLast or{}
+local function countKeys(t)
+local n=0
+for _ in pairs(t)do n=n + 1 end
+return n
+end
+local dirty=false
+local refreshWant=nil
+local function onSave()dirty=true end
+local function queueRefresh(changed)
+refreshWant=refreshWant or{}
+for k,v in pairs(changed or{})do refreshWant[k]=v end
+end
+local ALL_CHANGED={
+capSpins=true,petSkinOn=true,petBag=true,petIndex=true,petId=true,
+petEggs=true,beastEggs=true,gems=true,paidGems=true,
+owned=true,lv=true,team=true,teams=true,fskin=true,fskinUn=true,
+paidOk=true,giftTokens=true,ms=true,medals=true,frags=true,pity=true,cxp=true,evo=true,scrolls=true,gear=true,equip=true,
+crests=true,crestPending=true,ore=true,crestTokens=true,packs=true,bundles=true,passOwn=true,passes=true,
+winterEggs=true,crownXP=true,crownClaimDay=true,
+}
+local function getData()
+local okL,loaded=pcall(PlayerData.IsLoaded)
+if not(okL and loaded)then return nil end
+local ok,d=pcall(PlayerData.Get)
+if ok and type(d)=="table" then return d end
+return nil
+end
+local ledger=makeLedger(getData,state,env.ZysumeGemFxLast,onSave,{
+skinKeys=Pets.SkinKeys,maxEggs=Pets.MaxEggs or 9999,maxGrade=Balance.MaxGrade or 5,
+maxScrolls=Balance.MaxScrolls or 9999,
+serverOwned=function()
+local okH,h=pcall(PlayerData.Handle)
+local raw=okH and h and h.Data
+return type(raw)=="table" and type(raw.owned)=="table" and raw.owned or nil
+end,
+isAway=(function()
+local T=optional(sharedF,"Tavern")
+if not(T and type(T.IsAway)=="function")then return nil end
+return function(d,k)
+local ok,away=pcall(T.IsAway,d,k)
+return ok and away and true or false
+end
+end)(),
+isRandom=Defs.IsRandomPass,
+giftKeys=(function()
+local keys={}
+for _,g in ipairs(Defs.Gifts or{})do table.insert(keys,g.key)end
+return keys
+end)(),
+})
+local function refreshUI(changed)
+local d=getData()
+if not d then return end
+local fields=(type(changed)=="table" and next(changed)~=nil)and changed or ALL_CHANGED
+local getup=(type(debug)=="table" and debug.getupvalue)or getupvalue
+local okL,list=pcall(function()return getup(PlayerData.Changed,1)end)
+if not(okL and type(list)=="table")then
+pcall(UI.OnData,d,fields)
+return
+end
+local frozen=table.freeze(table.clone(fields))
+for _,e in ipairs(table.clone(list))do
+if type(e)=="table" and e.isConnected and type(e.callback)=="function"
+and e.callback ~=env.ZysumeGemFxChangedCb then
+task.spawn(pcall,e.callback,frozen)
+end
+end
+end
+local visMode=true
+local freeShop=state.opt.gp ~=false
+state.paidOk=freeShop or nil
+local handlers={}
+local petHooks={}
+local teamHooks={}
+local function redrawTeam()
+if teamHooks.redraw then
+local ok,err=pcall(teamHooks.redraw)
+if not ok then dlog("team redraw error: " .. tostring(err))end
+end
+end
+local function redrawPet()
+if petHooks.redraw then
+local ok,err=pcall(petHooks.redraw)
+if not ok then dlog("pet redraw error: " .. tostring(err))end
+end
+end
+handlers.capsule=function(capId,count)
+local d=getData()
+if not d then return{ok=false,msg="data not loaded"}end
+count=math.clamp(math.floor(tonumber(count)or 1),1,100)
+local pulls,why={},nil
+ledger.track(function(data)
+for _=1,count do
+local ok,res=Pets.CapsulePull(data,math.random(),capId)
+if not ok then why=res break end
+table.insert(pulls,res)
+end
+end)
+if #pulls==0 then return{ok=false,msg=tostring(why or "no pull")}end
+return{ok=true,pulls=pulls}
+end
+handlers.skin=function(skinKey,petId)
+local ok,msg
+ledger.track(function(data)ok,msg=Pets.SkinWear(data,skinKey,petId)end)
+return{ok=ok==true,msg=msg}
+end
+handlers.skinoff=function(petId)
+ledger.track(function(data)Pets.SkinOff(data,petId)end)
+return{ok=true}
+end
+handlers.skinvis=function(petId,hide)
+local d=getData()
+if not d then return{ok=false,msg="data not loaded"}end
+local ok,msg=Pets.SkinHide(d,petId,hide)
+return{ok=ok==true,msg=msg}
+end
+local petLuckPool={}
+local function petLuckKey()
+if not(visMode and state.opt.eggluck==true)then return nil end
+local r=math.random()
+local want=(r < 0.30 and Pets.SECRET)or(r >=0.30 and r < 0.60 and Pets.DIVINE)or nil
+if want==nil then return nil end
+local list=petLuckPool[want]
+if not list then
+list={}
+for _,k in ipairs(type(Pets.EggKeys)=="table" and Pets.EggKeys or{})do
+local def=Pets.Defs[k]
+if type(def)=="table" and def.rarity==want then table.insert(list,k)end
+end
+if #list==0 and type(Pets.Defs)=="table" then
+for k,def in pairs(Pets.Defs)do
+if type(def)=="table" and def.rarity==want and not def.beast and not def.retired then table.insert(list,k)end
+end
+table.sort(list)
+end
+petLuckPool[want]=list
+end
+if #list==0 then return nil end
+return list[math.random(#list)]
+end
+local function hatchHandler(kind)
+return function(count)
+local d=getData()
+if not d then return nil end
+count=math.clamp(math.floor(tonumber(count)or 1),1,Pets.HatchMany)
+local field=Pets.EggKind[kind].field
+if(state.vis[field]or 0)< count then return nil end
+if Pets.Room(d)< count then
+return{ok=false,msg="Not enough room in your pet storage",full=true}
+end
+local results,why={},nil
+ledger.track(function(data)
+for _=1,count do
+if Pets.Eggs(data,kind)< 1 then why="no eggs" break end
+local seq=data.petSeq
+local ok,res
+if kind=="beast" then
+ok,res=pcall(Pets.HatchBeast,data,math.random(),math.random(),math.random(),nil)
+else
+local lucky=petLuckKey()
+local roll=Pets.Roll
+local pinned=lucky and pcall(function()Pets.Roll=function()return lucky end end)
+ok,res=pcall(Pets.Hatch,data,math.random(),math.random(),nil,math.random())
+if pinned then Pets.Roll=roll end
+end
+if not ok or type(res)~="table" then why=tostring(res)break end
+Pets.AddEggs(data,kind,-1)
+data.petSeq=seq
+res.id=ledger.rehome(data,res.id,res.key)
+table.insert(results,res)
+end
+end)
+if #results==0 then return{ok=false,msg=tostring(why or "hatch failed")}end
+return{ok=true,results=results}
+end
+end
+handlers.hatch=hatchHandler("egg")
+handlers.beast=hatchHandler("beast")
+handlers.equip=function(petId)
+local d=getData()
+if not d then return nil end
+if state.pets[petId]then
+local ok=ledger.equip(petId)
+redrawPet()
+return{ok=ok}
+end
+ledger.clearEquip(d)
+redrawPet()
+return nil
+end
+handlers.unequip=function()
+local d=getData()
+if d and state.equip then
+ledger.clearEquip(d)
+redrawPet()
+return{ok=true}
+end
+return nil
+end
+handlers.lock=function(petId,locked)
+if not state.pets[petId]then return nil end
+state.pets[petId].lk=locked and true or nil
+ledger.sync()
+onSave()
+return{ok=true,locked=locked and true or false}
+end
+local function sellVisual(d,petId)
+local rec=state.pets[petId]
+if not rec or rec.lk then return nil end
+local gems=Pets.SellValue(rec)
+ledger.removePet(d,petId)
+ledger.add("gems",gems)
+return gems
+end
+handlers.sell=function(petId)
+local d=getData()
+if not d or not state.pets[petId]then return nil end
+local gems=sellVisual(d,petId)
+if not gems then return{ok=false,msg="That pet is locked"}end
+return{ok=true,gems=gems}
+end
+handlers.sellmany=function(ids)
+local d=getData()
+if not d or type(ids)~="table" or #ids==0 then return nil end
+for _,id in ipairs(ids)do
+if not state.pets[id]then return nil end
+end
+local sold,total=0,0
+for _,id in ipairs(ids)do
+local g=sellVisual(d,id)
+if g then sold,total=sold + 1,total + g end
+end
+return{ok=true,sold=sold,gems=total}
+end
+handlers.fuse=function(targetId,feedId)
+local d=getData()
+if not d then return nil end
+local tVis,fVis=state.pets[targetId]~=nil,state.pets[feedId]~=nil
+if not tVis and not fVis then return nil end
+if not fVis then
+return{ok=false,msg="Feed it a VISUAL copy (COPY PET in the Gems FX panel)"}
+end
+local target=type(d.petBag)=="table" and d.petBag[targetId]or nil
+local feed=state.pets[feedId]
+local maxStars=Pets.MaxStars or 5
+if type(target)~="table" then return{ok=false,msg="You don't have that pet"}end
+if(tonumber(target.st)or 0)>=maxStars then return{ok=false,msg="It has max stars already"}end
+if feedId==targetId or feed.k ~=target.k then
+return{ok=false,msg="You need another copy of this pet to fuse"}
+end
+if feedId==d.petId then return{ok=false,msg="Unequip the other copy first"}end
+if feed.lk then return{ok=false,msg="The other copy is locked - unlock it first"}end
+local st=math.min(maxStars,(tonumber(target.st)or 0)+ 1 +(tonumber(feed.st)or 0))
+state.wear[feedId]=nil
+ledger.removePet(d,feedId)
+ledger.starPet(d,targetId,st)
+return{ok=true,stars=st}
+end
+local function crestHandler(action,arg)
+if not Crests then return nil end
+local d=getData()
+if not d then return nil end
+if action=="replace" or action=="keep" then
+if not state.cpend then return nil end
+local p=state.cpend
+if action=="replace" then ledger.setCrest(d,p.k,p.c)end
+ledger.clearCrestPending(d)
+return{ok=true}
+end
+local key,n,rarity
+if action=="roll" then
+key,n=arg,1
+elseif action=="auto" and type(arg)=="table" then
+key,n,rarity=arg[1],1,tonumber(arg[2])
+elseif action=="bulk" and type(arg)=="table" then
+key,n=arg[1],math.clamp(math.floor(tonumber(arg[2])or 1),1,Crests.BulkMax or 10000)
+else
+return nil
+end
+if type(key)~="string" or not Defs.Chars[key]then return nil end
+local cost=(Crests.RollCost or 1)* n
+if(state.vis.crestTokens or 0)< cost then
+ledger.dropCrest(d,key)
+return nil
+end
+if state.cpend then
+return{ok=false,msg="Choose KEEP OLD or EQUIP NEW first"}
+end
+ledger.add("crestTokens",-cost)
+local function rollOne()
+return Crests.Roll(math.random(),math.random())
+end
+local function settle(crest)
+local old=Crests.Of(d,key)
+if old==crest then return{key=key,crest=crest,same=true}end
+if old==nil then
+ledger.setCrest(d,key,crest)
+return{key=key,crest=crest}
+end
+ledger.setCrestPending(d,key,crest)
+return{key=key,crest=crest,pending=true,old=old}
+end
+if action=="auto" then
+local c=rollOne()
+if Crests.Defs[c].r >=(rarity or 1)then
+local res=settle(c)
+res.hit=true
+return{ok=true,res=res}
+end
+local res={key=key,crest=c}
+if(state.vis.crestTokens or 0)<(Crests.RollCost or 1)then res.out="tokens" end
+return{ok=true,res=res}
+end
+local best
+for _=1,n do
+local c=rollOne()
+if not best or Crests.Defs[c].r > Crests.Defs[best].r then best=c end
+end
+local res=settle(best)
+res.n=n
+return{ok=true,res=res}
+end
+handlers.fskin=function(skinKey,char)
+local d=getData()
+local def=type(skinKey)=="string" and Defs.FighterSkins[skinKey]
+if not d or not def or def.char ~=char then return nil end
+if not state.fskinUn[skinKey]and not state.vonly[char]then
+state.fwear[char]=nil
+onSave()
+return nil
+end
+if type(d.owned)~="table" or d.owned[char]==nil then
+return{ok=false,msg="You need " .. tostring(Defs.Chars[char]and Defs.Chars[char].name or char).. " first"}
+end
+ledger.wearFighterSkin(d,char,skinKey)
+return{ok=true}
+end
+handlers.fskinoff=function(char)
+local d=getData()
+if not d or type(char)~="string" then return nil end
+local worn=type(d.fskin)=="table" and d.fskin[char]or nil
+if state.fwear[char]or state.vonly[char]or(worn and state.fskinUn[worn])then
+ledger.wearFighterSkin(d,char,false)
+return{ok=true}
+end
+return nil
+end
+local function pickFighter(bdef,paid,featured)
+local r1,r2=math.random(),math.random()
+if bdef and type(bdef.rates)=="table" then
+local okR,rar=pcall(Defs.RollWeights,bdef.rates,r1)
+rar=okR and tonumber(rar)or 1
+local feat=type(bdef.featured)=="table" and bdef.featured or nil
+if rar >=4 and feat and #feat > 0 then return feat[math.random(#feat)]end
+local pool=Defs.Pool(rar)
+if #pool==0 then pool=Defs.Pool(1)end
+return pool[math.random(#pool)]
+end
+local ok,key=pcall(Defs.PickFighter,r1,r2,paid and true or nil,featured)
+if ok and type(key)=="string" and Defs.Chars[key]then return key end
+local pool=Defs.Pool(1)
+return pool[math.random(#pool)]
+end
+local function pickMythic(bdef,featured)
+local feat=bdef and type(bdef.featured)=="table" and bdef.featured or nil
+if feat and #feat > 0 then return feat[math.random(#feat)]end
+if type(featured)=="string" and Defs.Chars[featured]then return featured end
+local pool=Defs.Pool(4)
+if #pool > 0 then return pool[math.random(#pool)]end
+return nil
+end
+local function pickSecret()
+local r=math.random()
+local src
+if r < 0.30 then
+src=type(Defs.Secret)=="table" and Defs.Secret.keys or nil
+elseif r < 0.60 then
+local okD,div=pcall(Defs.DivineKeys)
+src=okD and div or nil
+end
+local pool={}
+for _,k in ipairs(type(src)=="table" and src or{})do
+if Defs.Chars[k]then table.insert(pool,k)end
+end
+return pool[1]and pool[math.random(#pool)]or nil
+end
+local function rollHandler(count,bannerId,paid,featured,tierId)
+if paid=="free" then return nil end
+local d=getData()
+if not d then return nil end
+count=math.clamp(math.floor(tonumber(count)or 1),1,Defs.BigPulls or 50)
+if paid==true then count=10 end
+local field=paid==true and "paidGems" or "gems"
+local okC,cost=pcall(Defs.SummonCost,d,count,paid==true and true or nil)
+cost=(okC and tonumber(cost))or 0
+if(state.vis[field]or 0)< cost then
+return{ok=false,msg=("Not enough VISUAL %s (%s needed) - add some in the Gems FX panel. Visual mode never spends your real gems.")
+:format(paid==true and "paid gems" or "gems",fmt(cost))}
+end
+local bdef=bannerId and Defs.BannerById and Defs.BannerById[bannerId]or nil
+local okT,tier=pcall(function()return Defs.Tier and Defs.Tier(tierId)or nil end)
+local per=(okT and type(tier)=="table" and tonumber(tier.pity))or 1
+local cap=(bdef and tonumber(bdef.pity))or tonumber(Defs.StandardPity)or 0
+local pity=ledger.pityNow(d)
+local results={}
+for _=1,count do
+local key,guaranteed
+pity=pity + per
+if cap > 0 and pity >=cap then
+key=pickMythic(bdef,featured)
+guaranteed=key ~=nil
+end
+if not key and state.opt.secret then key=pickSecret()end
+key=key or pickFighter(bdef,paid==true,featured)
+if key then
+local cd=Defs.Chars[key]
+if cd and(tonumber(cd.rarity)or 0)>=4 then pity=0 end
+local how=ledger.grantFighter(d,key)
+local res={key=key,pity=guaranteed or nil}
+if how=="new" then
+res.new=true
+elseif how=="grade" then
+res.stars=1
+else
+res.dupe=true
+end
+table.insert(results,res)
+end
+end
+if #results==0 then return{ok=false,msg="Visual summon failed (see DEBUG)"}end
+ledger.setPity(d,pity)
+ledger.add(field,-cost)
+return{ok=true,results=results}
+end
+local V10={freeCraft=state.opt.craft ~=false}
+do
+local function levelHandler(action,key,sid,n)
+if action ~="scroll" then return nil end
+local d=getData()
+local sc=Balance.ScrollById and Balance.ScrollById[sid]
+if not d or not sc or type(key)~="string" or not Defs.Chars[key]then return nil end
+if type(d.owned)~="table" or d.owned[key]==nil then return nil end
+local visualHero=state.vonly[key]or state.lvx[key]~=nil or state.evo[key]~=nil
+if not visualHero and not(sid=="s" and state.scrollInf)then return nil end
+n=math.clamp(math.floor(tonumber(n)or 1),1,100)
+local lv,cap=Defs.LevelOf(d,key)
+if lv >=cap then
+local awake=type(d.evo)=="table" and d.evo[key]==true
+return{ok=false,msg=awake and "Max level" or "Max level - awaken to go on"}
+end
+local cxp=type(d.cxp)=="table" and tonumber(d.cxp[key])or 0
+local used,levels=0,0
+for _=1,n do
+if lv >=cap then break end
+used=used + 1
+cxp=cxp + sc.xp
+while lv < cap do
+local need=Balance.XpToNext(lv)
+if cxp < need then break end
+cxp=cxp - need
+lv=lv + 1
+levels=levels + 1
+end
+end
+if lv >=cap then cxp=0 end
+ledger.setLevel(d,key,lv,math.floor(cxp))
+return{ok=true,used=used,levels=levels,lv=lv}
+end
+local function craftMedal(d,key)
+local okC,cost=pcall(Defs.MedalCraftCost,key)
+cost=okC and tonumber(cost)or nil
+if not cost then return nil end
+local realOre=(tonumber(d.ore)or 0)-(state.vis.ore or 0)
+if not state.vonly[key]and realOre >=cost then return nil end
+if(state.vis.ore or 0)< cost then
+return{ok=false,msg="Not enough ore - get more with +1K MATERIALS"}
+end
+ledger.add("ore",-cost)
+local n=ledger.giveMedal(d,key)
+return{ok=true}
+end
+local function evolveHandler(key,action)
+if action ~=nil and action ~="craftmedal" then return nil end
+local d=getData()
+if not d or type(key)~="string" or not Defs.Chars[key]then return nil end
+if type(d.owned)~="table" or d.owned[key]==nil then return nil end
+if action=="craftmedal" then return craftMedal(d,key)end
+if Defs.Chars[key].secret then return nil end
+if type(d.evo)=="table" and d.evo[key]then return{ok=false,msg="Already awakened"}end
+local okR,req=pcall(Defs.AwakenReq,key)
+if okR and type(req)=="table" then
+local lv=Defs.LevelOf(d,key)
+if lv <(req.level or 0)then
+return{ok=false,msg=("Reach level %d first (level %d) - use XP scrolls"):format(req.level,lv)}
+end
+end
+ledger.awaken(d,key)
+return{ok=true}
+end
+local function isVisGear(id)return type(id)=="string" and state.gear[id]~=nil end
+local function gearHandler(action,a,b,c)
+local d=getData()
+if not d or not Equip then return nil end
+if action=="craft" then
+if not Meta then return nil end
+local def=Equip.Def(a)
+if not def then return nil end
+local cost,why=Meta.CraftCostOf(a)
+if not cost then return{ok=false,msg=tostring(why or "Can't craft that")}end
+if Meta.MapReached and def.map and not Meta.MapReached(d,def.map)then
+return{ok=false,msg="Reach that map first"}
+end
+local need=tonumber(cost.frags)or 0
+local mapKey=tostring(cost.map)
+local have=state.vfrags[mapKey]or 0
+if have < need then
+local okR,real=pcall(V10.realFrags or Meta.Frags,d,cost.map)
+if okR and(tonumber(real)or 0)>=need then return nil end
+return{ok=false,msg="Not enough fragments - get more with +1K MATERIALS"}
+end
+state.vfrags[mapKey]=(have - need > 0)and(have - need)or nil
+local item={t=a,r=def.r,l=0,s=Equip.Roll(a,math.random)}
+local id=ledger.addGear(d,item)
+onSave()
+return{ok=true,extra=item}
+elseif action=="equip" then
+local ch,slot,gid=a,tonumber(b),c
+if type(ch)~="string" or not slot then return nil end
+if isVisGear(gid)then
+ledger.equipGear(d,ch,slot,gid)
+return{ok=true}
+end
+ledger.unequipGear(d,ch,slot)
+return nil
+elseif action=="unequip" then
+local slot=tonumber(b)
+if slot and ledger.visualSlot(a,slot)then
+ledger.unequipGear(d,a,slot)
+return{ok=true}
+end
+return nil
+elseif action=="lock" then
+if not isVisGear(a)then return nil end
+state.gear[a].lk=b and true or nil
+onSave()
+return{ok=true,extra=b and true or false}
+elseif action=="upgrade" then
+if not isVisGear(a)then return nil end
+local it=state.gear[a]
+local max=(Meta and Meta.GearMaxLevel)or 5
+if(it.l or 0)>=max then return{ok=false,msg="Max level"}end
+it.l=(it.l or 0)+ 1
+onSave()
+return{ok=true}
+elseif action=="salvage" then
+if not isVisGear(a)then return nil end
+if state.gear[a].lk then return{ok=false,msg="It is locked"}end
+ledger.removeGear(d,a)
+return{ok=true,extra=0,ore=0}
+elseif action=="salvagemany" and type(a)=="table" then
+local n=0
+for i=#a,1,-1 do
+if isVisGear(a[i])then
+if not state.gear[a[i]].lk then
+ledger.removeGear(d,a[i])
+n=n + 1
+end
+table.remove(a,i)
+end
+end
+if #a==0 then return{ok=true,extra={n=n,gems=0,ore=0}}end
+return nil
+elseif isVisGear(a)then
+return{ok=false,msg="Visual gear can't do that"}
+end
+return nil
+end
+local function realView(d)
+local owned,evo,gear={},{},{}
+for k,v in pairs(type(d.owned)=="table" and d.owned or{})do
+if not state.vonly[k]then owned[k]=(state.base[k]~=nil)and state.base[k]or v end
+end
+for k,v in pairs(type(d.evo)=="table" and d.evo or{})do
+if not state.evo[k]then evo[k]=v end
+end
+for id,it in pairs(type(d.gear)=="table" and d.gear or{})do
+if not state.gear[id]then gear[id]=it end
+end
+return setmetatable({owned=owned,evo=evo,gear=gear},{__index=d})
+end
+local milestoneById={}
+if Meta and type(Meta.Milestones)=="table" then
+for _,m in ipairs(Meta.Milestones)do milestoneById[m.id]=m end
+end
+local function claimHandler(action,id)
+if action ~="milestone" then return nil end
+local m=milestoneById[id]
+local d=getData()
+if not m or not d or not Meta.MilestoneProgress then return nil end
+if type(d.ms)=="table" and d.ms[id]then return{ok=false,msg="Already claimed"}end
+local okR,realP=pcall(Meta.MilestoneProgress,realView(d),m)
+if okR and(tonumber(realP)or 0)>=m.goal then return nil end
+local okV,visP=pcall(Meta.MilestoneProgress,d,m)
+if not okV or(tonumber(visP)or 0)< m.goal then return nil end
+ledger.markMilestone(d,id)
+local reward={gems=m.gems or 0,eggs=m.eggs or 0,beast=m.beast or 0}
+if reward.gems > 0 then ledger.add("gems",reward.gems)end
+if reward.eggs > 0 then ledger.add("petEggs",reward.eggs)end
+if reward.beast > 0 then ledger.add("beastEggs",reward.beast)end
+return{ok=true,reward=reward}
+end
+V10.level,V10.evolve,V10.gear,V10.claim=levelHandler,evolveHandler,gearHandler,claimHandler
+end
+local function resolve(remoteName,...)
+if remoteName=="Pet" then
+local action=...
+if type(action)=="string" and handlers[action]then return handlers[action],action,2 end
+elseif remoteName=="Roll" then
+return rollHandler,"roll",1
+elseif remoteName=="Crest" then
+return crestHandler,"crest " .. tostring((...)),1
+elseif remoteName=="Level" then
+return V10.level,"level " .. tostring((...)),1
+elseif remoteName=="Evolve" then
+return V10.evolve,"awaken",1
+elseif remoteName=="Gear" then
+return V10.gear,"gear " .. tostring((...)),1
+elseif remoteName=="Claim" then
+return V10.claim,"claim " .. tostring((...)),1
+end
+return nil
+end
+V10.pshop=function(kind,x)
+if not freeShop then return nil end
+local d=getData()
+if not d then return nil end
+local have=math.floor(tonumber(d.paidGems)or 0)
+if kind=="unit" then
+if type(x)~="string" or not Defs.Chars[x]then return nil end
+local price=Defs.PaidShopPrice(x)
+if have < price then return{ok=false,msg="YOU NEED " .. price .. " SUPER GEMS"}end
+ledger.add("paidGems",-price)
+local r=ledger.grantFighter(d,x)
+return{ok=true,how=r=="new" and "new" or(r=="grade" and "dupe" or "max")}
+end
+local field=(kind=="ore" and "ore")or(kind=="crest" and "crestTokens")or nil
+local rate=field and type(Defs.PaidShop)=="table" and tonumber(Defs.PaidShop[kind])
+local n=math.min(math.floor(tonumber(x)or 0),have)
+if not rate or n < 1 then return nil end
+ledger.add("paidGems",-n)
+ledger.add(field,n * rate)
+return{ok=true,n=n * rate}
+end
+V10.pixelmas=optional(sharedF,"Pixelmas")
+V10.crown=optional(sharedF,"CrownTrack")
+V10.winter=function(n)
+local d=getData()
+local pool=V10.pixelmas and V10.pixelmas.WinterPets
+if not(d and type(pool)=="table" and pool[1])then return nil end
+n=math.clamp(math.floor(tonumber(n)or 1),1,Pets.HatchMany)
+if(state.vis.winterEggs or 0)< n or Pets.Eggs(d,"winter_egg")< n or Pets.Room(d)< n then return nil end
+local w,total={},0
+for i,p in ipairs(pool)do
+local ok,o=pcall(function()return p.Odds:Get()end)
+w[i]=(tonumber(p.Weight)or 0)*(ok and tonumber(o)or 1)
+total=total + w[i]
+end
+if total <=0 then return nil end
+local results={}
+ledger.track(function(data)
+local seq=data.petSeq
+for _=1,n do
+local r,key=math.random()* total,pool[1].Key
+for i,p in ipairs(pool)do
+r=r - w[i]
+if r < 0 then key=p.Key break end
+end
+local new=not Pets.Known(data,key)
+local sh=Pets.CanShiny(key)and math.random()< 0.01 and Pets.SHINY_ON or nil
+local id,rec=Pets.Add(data,key,Pets.NewRoll(key,math.random),0,sh)
+Pets.AddEggs(data,"winter_egg",-1)
+data.petSeq=seq
+table.insert(results,{id=ledger.rehome(data,id,key),key=key,new=new,s=table.clone(rec.s),
+stars=0,shiny=sh ~=nil,form=Pets.FormOfSh and Pets.FormOfSh(key,sh)or nil})
+end
+end)
+return{results=results,equipped=d.petId}
+end
+V10.special={
+CheckRandomPass=function()return freeShop or nil end,
+PixelmasCrystal=function(kind,_,n)
+if kind ~="winter_egg" then return nil end
+local r=V10.winter(n)
+if r then return true,nil,r end
+end,
+ClaimDailyVipXP=function()
+local d,CT=getData(),V10.crown
+if not(freeShop and d and CT and state.passes.vip)then return nil end
+local n=tonumber(CT.DailyAmount(d.crownXP,d.passOwn,d.crownClaimDay,d.day))or 0
+if n <=0 then return nil end
+ledger.add("crownXP",n)
+ledger.vipDay(d,d.day)
+return{ok=true,xp=n}
+end,
+}
+local function tb(e)
+return tostring(e).. "\n" .. debug.traceback()
+end
+local function proxyOf(real)
+return setmetatable({},{__index=function(_,k)
+local v=real[k]
+if type(v)=="function" then
+return function(_,...)return v(real,...)end
+end
+return v
+end})
+end
+local function makeProxy(real,remoteName)
+local p=proxyOf(real)
+p.InvokeServer=function(_,...)
+local sp=visMode and V10.special[remoteName]
+if sp then
+local r=table.pack(pcall(sp,...))
+if r[1]and r[2]~=nil then
+queueRefresh(ALL_CHANGED)
+return table.unpack(r,2,r.n)
+end
+end
+local h,label,from
+if visMode then h,label,from=resolve(remoteName,...)end
+if h then
+if not identityLogged then
+identityLogged=true
+end
+local ok,res=xpcall(h,tb,select(from,...))
+if ok and type(res)=="table" then
+caught[label]=(caught[label]or 0)+ 1
+queueRefresh(ALL_CHANGED)
+return res
+elseif not ok then
+return{ok=false,msg="visual " .. tostring(label).. " error (see DEBUG)"}
+end
+end
+local a=...
+local key=remoteName .. ":" ..(remoteName=="Pet" and tostring(a)or "call")
+fwd[key]=(fwd[key]or 0)+ 1
+return real:InvokeServer(...)
+end
+return p
+end
+local function stripVisual(team)
+local out={}
+for _,k in ipairs(team)do
+if not state.vonly[k]then table.insert(out,k)end
+end
+return out
+end
+local function hasVisual(team)
+if type(team)~="table" then return false end
+for _,k in ipairs(team)do
+if state.vonly[k]then return true end
+end
+return false
+end
+local function serverTeam(d,team,prev)
+if not hasVisual(team)then return nil end
+return ledger.standIns(d,team,Defs.ByRarity,prev)
+end
+local function slotServerTeam(d,slot)
+local rec=ledger.slotTeam(slot)
+if rec then return rec.sent end
+local t=type(d.teams)=="table" and d.teams[slot]or nil
+if type(t)=="table" and not hasVisual(t)then return t end
+return nil
+end
+local function onSetTeam(team)
+if type(team)~="table" then return team end
+local d=getData()
+local slot=d and d.teamSlot or 1
+if not hasVisual(team)then
+ledger.clearTeam(slot)
+redrawTeam()
+return team
+end
+if not visMode or not d then return stripVisual(team)end
+ledger.short=nil
+local out,disguise=serverTeam(d,team,ledger.serverTeam())
+if ledger.short then
+pcall(UI.Toast,("ONLY %d OF %d HEROES CAN FIGHT - EACH VISUAL HERO NEEDS ONE REAL HERO YOU OWN"):format(#out,#team),Color3.fromRGB(255,170,60),nil,nil,4)
+end
+ledger.setTeam(team,out,disguise,slot)
+local pairsText={}
+for real,vis in pairs(disguise)do table.insert(pairsText,real .. "->" .. vis)end
+redrawTeam()
+queueRefresh(ALL_CHANGED)
+return out
+end
+local function onTeamSave(slot,team)
+local d=getData()
+if type(team)~="table" or not d then return team end
+if not hasVisual(team)then
+ledger.dropSlot(slot)
+return team
+end
+if not visMode then return stripVisual(team)end
+local out,disguise=serverTeam(d,team,slotServerTeam(d,slot))
+ledger.saveSlot(slot,team,out,disguise)
+queueRefresh(ALL_CHANGED)
+return out
+end
+local function onTeamSlot(slot,leaving,incoming)
+local d=getData()
+if not d then
+return slot,type(leaving)=="table" and stripVisual(leaving)or leaving,
+type(incoming)=="table" and stripVisual(incoming)or incoming
+end
+local cur=d.teamSlot or 1
+if cur==slot and type(leaving)=="table" and type(d.teams)=="table" then
+for s,t in pairs(d.teams)do
+if s ~=slot and t==leaving then cur=s end
+end
+if cur==slot then
+for s,t in pairs(d.teams)do
+if s ~=slot and ledger.sameList(t,leaving)then cur=s end
+end
+end
+end
+local sendLeaving,sendIncoming=leaving,incoming
+if type(leaving)=="table" then
+if hasVisual(leaving)and cur==slot then
+sendLeaving=stripVisual(leaving)
+elseif hasVisual(leaving)then
+local sent,dis
+local rec=ledger.slotTeam(cur)
+if rec and ledger.sameList(leaving,rec.team)then
+sent,dis=table.clone(rec.sent),table.clone(rec.dis)
+elseif state.team and state.sent and ledger.sameList(leaving,state.team)then
+sent,dis=table.clone(state.sent),table.clone(state.disguise)
+else
+sent,dis=serverTeam(d,leaving,ledger.serverTeam())
+end
+ledger.saveSlot(cur,leaving,sent,dis)
+sendLeaving=sent
+elseif #leaving > 0 then
+ledger.dropSlot(cur)
+end
+end
+if type(incoming)=="table" then
+if hasVisual(incoming)then
+local sent,dis=serverTeam(d,incoming,slotServerTeam(d,slot))
+ledger.saveSlot(slot,incoming,sent,dis)
+sendIncoming=sent
+elseif #incoming > 0 then
+ledger.dropSlot(slot)
+end
+end
+local st=ledger.slotTeam(slot)
+local teams=type(d.teams)=="table" and d.teams or{}
+local nextVis=(type(incoming)=="table" and #incoming > 0 and incoming)
+or(type(teams[slot])=="table" and #teams[slot]> 0 and teams[slot])or nil
+if st and nextVis and(ledger.sameList(nextVis,st.team)or ledger.sameList(nextVis,st.sent))then
+ledger.setTeam(st.team,st.sent,st.dis,slot)
+else
+ledger.clearTeam()
+end
+redrawTeam()
+queueRefresh(ALL_CHANGED)
+return slot,sendLeaving,sendIncoming
+end
+local function makeTeamProxy(real,name)
+local p=proxyOf(real)
+p.FireServer=function(_,a,b,c,...)
+if name=="TeamSlot" then
+local ok,s,l,i=xpcall(onTeamSlot,tb,a,b,c)
+if not ok then
+s=a
+l=type(b)=="table" and stripVisual(b)or b
+i=type(c)=="table" and stripVisual(c)or c
+end
+return real:FireServer(s,l,i,...)
+elseif name=="TeamSave" then
+local ok,out=xpcall(onTeamSave,tb,a,b)
+if not ok then
+out=type(b)=="table" and stripVisual(b)or b
+end
+return real:FireServer(a,out,c,...)
+end
+local ok,out=xpcall(onSetTeam,tb,a)
+if not ok then
+local keep=ledger.serverTeam()
+out=(type(keep)=="table" and #keep > 0 and table.clone(keep))
+or(type(a)=="table" and stripVisual(a))or a
+end
+return real:FireServer(out,b,c,...)
+end
+return p
+end
+env.ZysumeGemFxStep="net patch"
+local PROXIED={Pet=true,Roll=true,Crest=true,Level=true,Evolve=true,Gear=true,Claim=true,
+CheckRandomPass=true,PixelmasCrystal=true,ClaimDailyVipXP=true}
+env.ZysumeGemFxNetOrig=env.ZysumeGemFxNetOrig or Net.Func
+env.ZysumeGemFxNetEventOrig=env.ZysumeGemFxNetEventOrig or Net.Event
+local origFunc,origEvent=env.ZysumeGemFxNetOrig,env.ZysumeGemFxNetEventOrig
+local proxies=setmetatable({},{__mode="k"})
+local TEAM_EVENTS={SetTeam=true,TeamSave=true,TeamSlot=true}
+local netPatched,patchErr=pcall(function()
+Net.Func=function(name)
+local real=origFunc(name)
+if not PROXIED[name]or real==nil then return real end
+local p=proxies[real]
+if not p then
+p=makeProxy(real,name)
+proxies[real]=p
+end
+return p
+end
+Net.Event=function(name)
+local real=origEvent(name)
+if not TEAM_EVENTS[name]or real==nil then return real end
+local p=proxies[real]
+if not p then
+p=makeTeamProxy(real,name)
+proxies[real]=p
+end
+return p
+end
+end)
+env.ZysumeGemFxAwakenOrig=env.ZysumeGemFxAwakenOrig or Defs.CanAwaken
+local awakenPatched=false
+do
+local awakenOrig=env.ZysumeGemFxAwakenOrig
+if type(awakenOrig)=="function" then
+awakenPatched=pcall(function()
+Defs.CanAwaken=function(d,key,...)
+local ok,why=awakenOrig(d,key,...)
+if ok or not visMode or env.ZysumeGemFxToken ~=token then return ok,why end
+if type(d)=="table" and type(d.owned)=="table" and d.owned[key]~=nil
+and not(type(d.evo)=="table" and d.evo[key])and Defs.Chars[key]and not Defs.Chars[key].secret then
+local okR,req=pcall(Defs.AwakenReq,key)
+if okR and type(req)=="table" and Defs.LevelOf(d,key)>=(req.level or 0)then return true end
+end
+return ok,why
+end
+end)
+end
+end
+local fragPatched=false
+if Meta and type(Meta.Frags)=="function" and type(Meta.CraftCostOf)=="function" then
+env.ZysumeGemFxMetaOrig=env.ZysumeGemFxMetaOrig or{Frags=Meta.Frags,CraftCostOf=Meta.CraftCostOf}
+local mo=env.ZysumeGemFxMetaOrig
+mo.MapReached=mo.MapReached or Meta.MapReached
+V10.realFrags=mo.Frags
+fragPatched=pcall(function()
+Meta.CraftCostOf=mo.CraftCostOf
+Meta.Frags=function(d,map,...)
+local n=mo.Frags(d,map,...)
+if not visMode or env.ZysumeGemFxToken ~=token then return n end
+return(tonumber(n)or 0)+(state.vfrags[tostring(map)]or 0)
+end
+if type(mo.MapReached)=="function" then
+Meta.MapReached=function(d,map,...)
+if visMode and V10.freeCraft and env.ZysumeGemFxToken==token then return true end
+return mo.MapReached(d,map,...)
+end
+end
+end)
+end
+V10.fragPatched=fragPatched
+ledger.setScrollInf(visMode and state.opt.scroll ~=false)
+local function playLater(fn,payload)
+task.spawn(function()
+local ok,err=pcall(fn,payload)
+if not ok then dlog("shop effect error: " .. tostring(err))end
+end)
+end
+local function productHandler(id)
+id=tonumber(id)
+local d=getData()
+if not d or not id then return false end
+local pack=Defs.GemPackById and Defs.GemPackById[id]
+if pack then
+local used=type(d.packs)=="table" and tonumber(d.packs[tostring(id)])or 0
+local first=(used or 0)==0
+local n=first and pack.gems *(Defs.FirstPackBonus or 1)or pack.gems
+local total=ledger.add("paidGems",n)
+ledger.mark(d,"packs",tostring(id))
+playLater(UI.PaidGems,{n=n,total=total,first=first})
+return true
+end
+local b=Defs.BundleById and Defs.BundleById[id]
+if b then
+local had=type(d.bundles)=="table" and tonumber(d.bundles[b.key])or 0
+if b.once and(had or 0)> 0 then return true end
+if(b.paid or 0)> 0 then ledger.add("paidGems",b.paid)end
+if(b.gems or 0)> 0 then ledger.add("gems",b.gems)end
+if(b.ore or 0)> 0 then ledger.add("ore",b.ore)end
+if(b.crest or 0)> 0 then ledger.add("crestTokens",b.crest)end
+if(b.spins or 0)> 0 then ledger.add("capSpins",b.spins)end
+local skins={}
+if b.skin then table.insert(skins,b.skin)end
+if type(b.skins)=="table" then
+for _,s in ipairs(b.skins)do table.insert(skins,s)end
+end
+for _,s in ipairs(skins)do
+if Defs.FighterSkins[s]then ledger.unlockFighterSkin(d,s)end
+end
+ledger.mark(d,"bundles",b.key)
+playLater(UI.BundleBought,{
+name=b.name,paid=b.paid,gems=b.gems,ore=b.ore,crest=b.crest,
+spins=b.spins,skin=b.skin,skins=b.skins,total=tonumber(d.paidGems)or 0,
+})
+return true
+end
+return false
+end
+local function passHandler(id)
+id=tonumber(id)
+local gp
+for _,p in ipairs(Defs.GamePasses)do
+if p.id==id then gp=p end
+end
+local d=getData()
+if not gp or not d then return false end
+if not ledger.grantPass(d,gp.key)then return false end
+playLater(UI.PassBought,{name=gp.name})
+return true
+end
+env.ZysumeGemFxPurchaseOrig=env.ZysumeGemFxPurchaseOrig or Purchase.Prompt
+local purchaseOrig=env.ZysumeGemFxPurchaseOrig
+local shopPatched,shopErr=pcall(function()
+Purchase.Prompt=function(id,...)
+if visMode and freeShop then
+local ok,handled=xpcall(productHandler,tb,id)
+if not ok then
+elseif handled then
+caught.shop=(caught.shop or 0)+ 1
+queueRefresh(ALL_CHANGED)
+return true
+end
+end
+fwd["Purchase:" .. tostring(id)]=(fwd["Purchase:" .. tostring(id)]or 0)+ 1
+return purchaseOrig(id,...)
+end
+end)
+env.ZysumeGemFxPassHook=function(_,passId)
+if env.ZysumeGemFxToken ~=token or not(visMode and freeShop)then return false end
+local ok,handled=xpcall(passHandler,tb,passId)
+if not ok then
+return false
+end
+if handled then
+caught.pass=(caught.pass or 0)+ 1
+queueRefresh(ALL_CHANGED)
+end
+return handled
+end
+local giftsSent=0
+local function giftHandler(action,giftKey,target)
+if action=="pshop" then return V10.pshop(giftKey,target)end
+if not(freeShop and state.giftFree)or action ~="send" then return nil end
+if not(Defs.GiftByKey and Defs.GiftByKey[giftKey])then return nil end
+if ledger.giftReal(giftKey)> 0 then return nil end
+local name="THEM"
+local plr=tonumber(target)and Players:GetPlayerByUserId(tonumber(target))or nil
+if plr then name=(plr.DisplayName ~="" and plr.DisplayName)or plr.Name end
+giftsSent=giftsSent + 1
+return{ok=true,name=name}
+end
+env.ZysumeGemFxStep="gift remote"
+do
+local rf=RS:FindFirstChild("Remotes")
+env.ZysumeGemFxGiftRemote=rf and rf:FindFirstChild("Gift")or nil
+if not env.ZysumeGemFxGiftRemote then
+task.spawn(function()
+local f=RS:WaitForChild("Remotes",60)
+local g=f and f:WaitForChild("Gift",60)
+if g then env.ZysumeGemFxGiftRemote=g end
+end)
+end
+end
+env.ZysumeGemFxInvokeHook=function(...)
+if env.ZysumeGemFxToken ~=token or not visMode then return false end
+local ok,res=xpcall(giftHandler,tb,...)
+if not ok then
+return false
+end
+if type(res)=="table" then
+caught.gift=(caught.gift or 0)+ 1
+queueRefresh(ALL_CHANGED)
+return true,res
+end
+return false
+end
+env.ZysumeGemFxStep="namecall hook"
+if not env.ZysumeGemFxNamecallHooked2 and has(hookmetamethod)and has(getnamecallmethod)then
+local MPS=game:GetService("MarketplaceService")
+local wrap=has(newcclosure)and newcclosure or function(f)return f end
+local isCaller=has(checkcaller)and checkcaller or function()return false end
+local nameOf=getnamecallmethod
+local old
+local okH,errH=pcall(function()
+old=hookmetamethod(game,"__namecall",wrap(function(self,...)
+local m=nameOf()
+if m=="InvokeServer" then
+if self==env.ZysumeGemFxGiftRemote and not isCaller()then
+local h=env.ZysumeGemFxInvokeHook
+if h then
+local ok,handled,res=pcall(h,...)
+if ok and handled then return res end
+end
+end
+elseif m=="PromptGamePassPurchase" then
+if self==MPS and not isCaller()then
+local h=env.ZysumeGemFxPassHook
+if h then
+local ok,handled=pcall(h,...)
+if ok and handled then return nil end
+end
+end
+end
+return old(self,...)
+end))
+end)
+env.ZysumeGemFxNamecallHooked2=okH and true or nil
+end
+local giftHook=env.ZysumeGemFxNamecallHooked2==true
+local passHook=giftHook or env.ZysumeGemFxNamecallHooked==true
+local function applyGift()ledger.setGiftFree(giftHook and freeShop and visMode)end
+applyGift()
+local function disguiseUnit(u)
+if type(u)~="table" or u.side ~="team" or not visMode then return end
+if not(u.own==nil or u.own==myId)then return end
+local d=getData()
+local vk=state.disguise[u.key]
+if vk and Defs.Chars[vk]then
+u.key=vk
+u.evo=(d and type(d.evo)=="table" and d.evo[vk]==true)or false
+u.skin=(d and Defs.FighterSkinOn(d,vk))or nil
+disguisedCount=disguisedCount + 1
+elseif state.fwear[u.key]~=nil then
+u.skin=state.fwear[u.key]or nil
+end
+end
+local unitScale={}
+local function scaleUnit(u)
+if type(u)~="table" or u.side ~="team" or not visMode or not Meta or not freeShop then return end
+if not(u.own==nil or u.own==myId)or u.id==nil then return end
+local maxHp=tonumber(u.maxHp)
+local d=getData()
+if not d or not maxHp or maxHp <=0 then return end
+local function stats(k)
+local okB,tb=pcall(Meta.TeamBonusOf,d)
+local okS,s=pcall(Meta.FighterStats,d,k,nil,nil,okB and type(tb)=="table" and tb[k]or nil)
+if okS and type(s)=="table" and tonumber(s.hp)and tonumber(s.atk)and s.hp > 0 and s.atk > 0 then return s end
+end
+local vis=stats(u.key)
+if not vis then return end
+local real=stats(u.zyReal or u.key)or vis
+local h=math.clamp(vis.hp / maxHp,0.05,1000)
+local a=math.clamp(h *(vis.atk / vis.hp)/(real.atk / real.hp),0.05,1000)
+if math.abs(h - 1)< 0.01 and math.abs(a - 1)< 0.01 then unitScale[u.id]=nil return end
+unitScale[u.id]={h=h,a=a}
+end
+env.ZysumeGemFxRealOf=env.ZysumeGemFxRealOf or{}
+local realOf=env.ZysumeGemFxRealOf
+V10.rawUnit=V10.rawUnit or{}
+local function prepUnit(u)
+if type(u)=="table" and u.zyReal==nil then u.zyReal=u.key end
+if type(u)=="table" and u.id ~=nil and u.side=="team" then
+realOf[u.id]=u.zyReal
+if u.key==u.zyReal then V10.rawUnit[u.id]=table.clone(u)end
+end
+local ok,err=pcall(disguiseUnit,u)
+if not ok then dlog("disguise error: " .. tostring(err))end
+ok,err=pcall(scaleUnit,u)
+if not ok then dlog("stat scale error: " .. tostring(err))end
+end
+env.ZysumeGemFxFieldOrig=env.ZysumeGemFxFieldOrig or{Reset=Field.Reset,Join=Field.Join}
+local fieldOrig=env.ZysumeGemFxFieldOrig
+fieldOrig.SetHp=fieldOrig.SetHp or Field.SetHp
+fieldOrig.Hit=fieldOrig.Hit or Field.Hit
+fieldOrig.Stats=fieldOrig.Stats or Field.Stats
+local fieldPatched,fieldErr=pcall(function()
+local dummyAcc={}
+V10.dummyRatio=function()
+local real,vis=0,0
+for _,a in pairs(dummyAcc)do real,vis=real + a.real,vis + a.vis end
+return real > 0 and vis / real or nil
+end
+local function isDummy(v)return type(v)=="table" and v.key=="dps_dummy" end
+Field.Reset=function(view,...)
+table.clear(unitScale)
+table.clear(realOf)
+table.clear(V10.rawUnit)
+table.clear(dummyAcc)
+teamHooks.pending=nil
+if type(view)=="table" and type(view.team)=="table" then
+local shown={}
+for _,u in ipairs(view.team)do
+prepUnit(u)
+if type(u)=="table" and(u.own==nil or u.own==myId)then
+table.insert(shown,tostring(u.zyReal)..(u.key ~=u.zyReal and(">" .. tostring(u.key))or ""))
+end
+end
+end
+return fieldOrig.Reset(view,...)
+end
+Field.Join=function(u,...)
+prepUnit(u)
+return fieldOrig.Join(u,...)
+end
+if type(fieldOrig.SetHp)=="function" then
+Field.SetHp=function(v,hp,...)
+if teamHooks.pending then
+redrawTeam()
+local nv=type(v)=="table" and v.id ~=nil and type(Field.views)=="table" and Field.views[v.id]
+if nv then v=nv end
+end
+local a=isDummy(v)and dummyAcc[v.id]
+local maxHp=type(v)=="table" and tonumber(v.maxHp)
+if a and a.real > 0 and maxHp and tonumber(hp)then
+local loss=math.max(0,maxHp - hp)
+hp=maxHp - math.floor(loss * a.vis / a.real + 0.5)
+end
+local r=fieldOrig.SetHp(v,hp,...)
+local s=visMode and freeShop and type(v)=="table" and unitScale[v.id]
+if s and v.hpText and tonumber(hp)then
+pcall(function()v.hpText.Text=Field.Fmt(math.floor(hp * s.h + 0.5))end)
+end
+return r
+end
+end
+if type(fieldOrig.Stats)=="function" then
+Field.Stats=function(p,...)
+if visMode and type(p)=="table" and type(p.units)=="table" and type(Field.views)=="table" then
+local units={}
+for i,u in ipairs(p.units)do
+local v=type(u)=="table" and Field.views[u.id]
+if v and v.side=="team" and(v.own==nil or v.own==myId)and realOf[u.id]and v.key ~=realOf[u.id]then
+u=table.clone(u)
+u.skin,u.evo=v.skin,v.evo==true
+local probe={id=u.id,side="team",own=v.own,key=v.key,zyReal=realOf[u.id],maxHp=u.maxHp}
+pcall(scaleUnit,probe)
+end
+units[i]=u
+end
+p=table.clone(p)
+p.units=units
+end
+return fieldOrig.Stats(p,...)
+end
+end
+if type(fieldOrig.Hit)=="function" then
+Field.Hit=function(ev,...)
+if teamHooks.pending then redrawTeam()end
+if visMode and freeShop and type(ev)=="table" and tonumber(ev.dmg)then
+local real=ev.dmg
+local s=unitScale[ev.src]
+local f=(s and s.a)or(unitScale[ev.dst]and unitScale[ev.dst].h)
+if f then
+ev=table.clone(ev)
+ev.dmg=math.floor(ev.dmg * f + 0.5)
+end
+local dv=type(Field.views)=="table" and Field.views[ev.dst]
+if isDummy(dv)then
+local a=dummyAcc[ev.dst]or{real=0,vis=0}
+a.real,a.vis=a.real + real,a.vis + ev.dmg
+dummyAcc[ev.dst]=a
+end
+end
+return fieldOrig.Hit(ev,...)
+end
+end
+end)
+local VIEW_COPY={"side","slot","rush","summon","hp","maxHp","energy","stars","lv","elite",
+"tf","minion","own","ownName","crest","raid","secret","rival","el"}
+teamHooks.redraw=function()
+teamHooks.pending=nil
+local views=Field.views
+if not fieldPatched or type(views)~="table" or type(fieldOrig.Join)~="function" then return end
+local d=getData()
+local todo={}
+for id,v in pairs(views)do
+if type(v)=="table" and v.side=="team" and(v.own==nil or v.own==myId)and not v.summon
+and not v.minion and v.alive ~=false and typeof(v.root)=="Instance" and v.root.Parent then
+local real=realOf[id]or v.key
+local want=(visMode and state.disguise[real])or real
+if want ~=v.key and Defs.Chars[want]and Defs.Chars[real]then
+table.insert(todo,{id=id,v=v,real=real,want=want})
+end
+end
+end
+for _,t in ipairs(todo)do
+local raw=V10.rawUnit[t.id]
+local u
+if type(raw)=="table" and raw.key==t.real then
+u=table.clone(raw)
+u.hp,u.maxHp=t.v.hp or u.hp,t.v.maxHp or u.maxHp
+else
+u={id=t.id,key=t.real,boss=t.v.boss or nil,skin=t.v.skin}
+for _,f in ipairs(VIEW_COPY)do u[f]=t.v[f]end
+u.evo=(d and type(d.evo)=="table" and d.evo[t.real]==true)or false
+local okS,sk=pcall(Defs.FighterSkinOn,d,t.real)
+u.skin=okS and sk or nil
+end
+u.zyReal=nil
+prepUnit(u)
+if u.key==t.want then
+local old=t.v
+views[t.id]=nil
+local okJ,errJ=pcall(fieldOrig.Join,u)
+local nv=views[t.id]
+if okJ and nv and nv ~=old then
+pcall(function()old.root:Destroy()end)
+if tonumber(u.hp)then pcall(Field.SetHp,nv,u.hp)end
+else
+if nv and nv ~=old then pcall(function()nv.root:Destroy()end)end
+views[t.id]=old
+end
+end
+end
+if #todo > 0 then dlog("team redraw: " .. #todo .. " hero(es) on the field")end
+end
+if next(state.disguise)~=nil then teamHooks.pending=true end
+V10.scaleBstats=function(p)
+if not(visMode and freeShop)or type(p)~="table" or type(p.list)~="table" then return nil end
+local list={}
+for i,row in ipairs(p.list)do
+if type(row)=="table" then
+local s,vis
+if row.id ~=nil and realOf[row.id]then
+s,vis=unitScale[row.id],state.disguise[realOf[row.id]]
+elseif row.key ~=nil and state.disguise[row.key]then
+vis=state.disguise[row.key]
+for id,real in pairs(realOf)do
+if real==row.key and unitScale[id]then s=unitScale[id]end
+end
+end
+if s or vis then
+row=table.clone(row)
+if vis and Defs.Chars[vis]then row.key=vis end
+if s then
+if tonumber(row.d)then row.d=math.floor(row.d * s.a + 0.5)end
+if tonumber(row.t)then row.t=math.floor(row.t * s.h + 0.5)end
+if tonumber(row.h)then row.h=math.floor(row.h * s.h + 0.5)end
+end
+end
+end
+list[i]=row
+end
+local np=table.clone(p)
+np.list=list
+return np
+end
+do
+local BattleStats=optional(clientF,"BattleStatsUI")
+env.ZysumeGemFxBstatsOrig=env.ZysumeGemFxBstatsOrig or(BattleStats and BattleStats.OnStats)
+local bstatsOrig=env.ZysumeGemFxBstatsOrig
+local disp=env.ZysumeGemFxDispatch
+if type(disp)~="table" and type(getgc)=="function" then
+local okG,list=pcall(getgc,true)
+if okG and type(list)=="table" then
+for _,t in ipairs(list)do
+if type(t)=="table" and rawget(t,"hit")==fieldOrig.Hit and rawget(t,"bstats")~=nil then
+disp=t
+break
+end
+end
+end
+end
+if type(disp)=="table" then
+env.ZysumeGemFxDispatch=disp
+pcall(function()
+disp.hit=function(ev,...)return Field.Hit(ev,...)end
+if type(bstatsOrig)=="function" then
+disp.bstats=function(p,...)
+local okS,np=pcall(V10.scaleBstats,p)
+if okS and np then p=np end
+return bstatsOrig(p,...)
+end
+end
+end)
+end
+local GuildUI=optional(clientF,"GuildUI")
+if GuildUI and type(GuildUI.End)=="function" then
+env.ZysumeGemFxGuildEndOrig=env.ZysumeGemFxGuildEndOrig or GuildUI.End
+local endOrig=env.ZysumeGemFxGuildEndOrig
+pcall(function()
+GuildUI.End=function(p,...)
+if env.ZysumeGemFxToken==token and visMode and freeShop and type(p)=="table"
+and p.dummy==true and tonumber(p.damage)and V10.dummyRatio then
+local r=V10.dummyRatio()
+if r then
+p=table.clone(p)
+p.damage=math.floor(p.damage * r + 0.5)
+end
+end
+return endOrig(p,...)
+end
+end)
+end
+end
+local petSwaps=0
+local function battlePet(p)
+if not visMode or not state.equip then return p end
+if p ~=nil then
+if type(p)~="table" then return p end
+local mine=p.id==state.prev or p.own==myId or p.owner==myId or p.uid==myId
+local other=(p.own ~=nil and p.own ~=myId)or(p.owner ~=nil and p.owner ~=myId)
+or(type(p.ownerName)=="string" and p.ownerName ~=lp.Name and p.ownerName ~=lp.DisplayName)
+if other and not mine then return p end
+end
+local d=getData()
+if not d or d.petId ~=state.equip then return p end
+local snap=Pets.Snap(d)
+if not snap then return p end
+petSwaps=petSwaps + 1
+return{
+id="zv_" .. tostring(state.equip),key=snap.key,form=snap.form,
+skin=(not snap.hide)and snap.skin or nil,
+}
+end
+local petViewPatched=false
+if PetView and type(PetView.Set)=="function" then
+env.ZysumeGemFxPetViewOrig=env.ZysumeGemFxPetViewOrig or PetView.Set
+local pvOrig=env.ZysumeGemFxPetViewOrig
+petViewPatched=pcall(function()
+PetView.Set=function(p,quiet,...)
+local ok,np=pcall(battlePet,p)
+if not ok then dlog("battle pet error: " .. tostring(np))end
+return pvOrig(ok and np or p,quiet,...)
+end
+end)
+petHooks.redraw=function()
+if not petViewPatched or type(PetView.Current)~="function" then return end
+local cur=PetView.Current()
+if not cur then return end
+local isVis=type(cur.id)=="string" and cur.id:sub(1,3)=="zv_"
+if visMode and state.equip then
+if cur.id=="zv_" .. tostring(state.equip)then return end
+PetView.Set(nil,false)
+elseif isVis then
+local d=getData()
+local snap=d and Pets.Snap(d)
+if snap and d.petId then
+PetView.Set({id=d.petId,key=snap.key,form=snap.form,
+skin=(not snap.hide)and snap.skin or nil},false)
+else
+PetView.Clear()
+end
+end
+end
+if type(PetView.Event)=="function" then
+env.ZysumeGemFxPetEventOrig=env.ZysumeGemFxPetEventOrig or PetView.Event
+local evOrig=env.ZysumeGemFxPetEventOrig
+pcall(function()
+PetView.Event=function(ev,...)
+if env.ZysumeGemFxToken==token then redrawPet()end
+return evOrig(ev,...)
+end
+end)
+end
+end
+local visSpeed=nil
+local speedPatched=false
+if MoreUI and BattleClock and type(MoreUI.SendSpeed)=="function" and type(BattleClock.set)=="function" then
+env.ZysumeGemFxSpeedOrig=env.ZysumeGemFxSpeedOrig
+or{send=MoreUI.SendSpeed,set=BattleClock.set,show=UI.ShowSpeed}
+local so=env.ZysumeGemFxSpeedOrig
+local free=tonumber(Defs.FreeSpeed)or 2
+speedPatched=pcall(function()
+MoreUI.SendSpeed=function(n,...)
+n=tonumber(n)
+if visMode and state.passes.speed and n and n > free then
+visSpeed=n
+so.send(free,...)
+if BattleClock.speed==free then BattleClock.speed=n end
+pcall(UI.ShowSpeed,n)
+return
+end
+visSpeed=nil
+return so.send(n,...)
+end
+BattleClock.set=function(s,...)
+local r=so.set(s,...)
+if visSpeed and state.passes.speed and BattleClock.speed==free then BattleClock.speed=visSpeed end
+return r
+end
+if type(so.show)=="function" then
+UI.ShowSpeed=function(s,...)
+if visSpeed and state.passes.speed and tonumber(s)==free then s=visSpeed end
+return so.show(s,...)
+end
+end
+end)
+end
+if env.ZysumeGemFxChangedOff then pcall(env.ZysumeGemFxChangedOff)end
+local function onChanged()
+if env.ZysumeGemFxToken ~=token then return end
+local ok,d,ch=pcall(ledger.sync)
+if ok and ch and d then pcall(UI.OnData,d,ALL_CHANGED)end
+end
+env.ZysumeGemFxChangedCb=onChanged
+local okChanged,changedOff=pcall(PlayerData.Changed,onChanged)
+if okChanged then env.ZysumeGemFxChangedOff=changedOff end
+local movedFirst=false
+pcall(function()
+local getup=(type(debug)=="table" and debug.getupvalue)or getupvalue
+if type(getup)~="function" then return end
+local list=getup(PlayerData.Changed,1)
+if type(list)~="table" then return end
+for i,e in ipairs(list)do
+if type(e)=="table" and e.callback==onChanged then
+table.remove(list,i)
+table.insert(list,1,e)
+movedFirst=true
+break
+end
+end
+end)
+env.ZysumeGemFxOnDataOrig=env.ZysumeGemFxOnDataOrig or UI.OnData
+do
+local onDataOrig=env.ZysumeGemFxOnDataOrig
+local inSync=false
+pcall(function()
+UI.OnData=function(d,...)
+if env.ZysumeGemFxToken==token and not inSync then
+inSync=true
+local ok,nd=pcall(ledger.sync)
+inSync=false
+if ok and type(nd)=="table" then d=nd end
+end
+return onDataOrig(d,...)
+end
+end)
+end
+local function stageGui()
+local pg=lp:FindFirstChildOfClass("PlayerGui")
+return pg and pg:FindFirstChild("RollBrawl")
+end
+local function hudLabel(boxName)
+local rb=stageGui()
+if not rb then return nil end
+for _,d in ipairs(rb:GetDescendants())do
+if d.Name==boxName and d:IsA("GuiObject")and d.Parent and d.Parent.Name=="Gems" then
+return d:FindFirstChildWhichIsA("TextLabel",true)
+end
+end
+return nil
+end
+local function bannerShown()
+local rb=stageGui()
+if not rb then return false end
+for _,d in ipairs(rb:GetDescendants())do
+if d.Name=="Banner" and d:IsA("Frame")then return true end
+end
+return false
+end
+local freeLabelCount=0
+local watched=setmetatable({},{__mode="k"})
+local shopWatched=nil
+local function freeOn()return env.ZysumeGemFxToken==token and freeShop and visMode end
+local function passOfCard(card)
+if not card then return nil end
+for _,gp in ipairs(Defs.GamePasses)do
+local want=string.upper(gp.name)
+for _,t in ipairs(card:GetDescendants())do
+if t:IsA("TextLabel")and t.Text==want then return gp end
+end
+end
+return nil
+end
+local function fixPrice(o)
+if(o:IsA("TextLabel")or o:IsA("TextButton"))and o.Text:sub(1,3)=="R$ " then
+o.Text="FREE"
+freeLabelCount=freeLabelCount + 1
+end
+end
+local function watchOne(o)
+if watched[o]then return end
+if o:IsA("TextLabel")or o:IsA("TextButton")then
+watched[o]=true
+o:GetPropertyChangedSignal("Text"):Connect(function()
+if freeOn()then fixPrice(o)end
+end)
+end
+if o.Name=="BuyPass" and o:IsA("GuiButton")then
+watched[o]=true
+o.InputBegan:Connect(function(input)
+if passHook or not freeOn()then return end
+local t=input.UserInputType
+if t ~=Enum.UserInputType.MouseButton1 and t ~=Enum.UserInputType.Touch then return end
+local gp=passOfCard(o.Parent)
+if gp then
+local ok,err=pcall(passHandler,gp.id)
+if not ok then dlog("pass button error: " .. tostring(err))end
+queueRefresh(ALL_CHANGED)
+end
+end)
+end
+end
+local function freeLabels()
+local rb=stageGui()
+local shop=rb and rb:FindFirstChild("Shop",true)
+if not shop then return end
+if shop ~=shopWatched then
+shopWatched=shop
+shop.DescendantAdded:Connect(function(o)
+watchOne(o)
+if freeOn()then fixPrice(o)end
+end)
+end
+for _,o in ipairs(shop:GetDescendants())do
+watchOne(o)
+if freeOn()then fixPrice(o)end
+end
+end
+if ShopUI and type(ShopUI.Refresh)=="function" then
+env.ZysumeGemFxShopRefreshOrig=env.ZysumeGemFxShopRefreshOrig or ShopUI.Refresh
+local refreshOrig=env.ZysumeGemFxShopRefreshOrig
+pcall(function()
+ShopUI.Refresh=function(...)
+local r=table.pack(refreshOrig(...))
+if env.ZysumeGemFxToken==token and freeOn()then pcall(freeLabels)end
+return table.unpack(r,1,r.n)
+end
+end)
+end
+local function setHud()
+local d=getData()
+if not d then return end
+local paid,gems=hudLabel("PaidGems"),hudLabel("BlueGems")
+if paid then paid.Text=fmt(d.paidGems or 0)end
+if gems then gems.Text=fmt(d.gems or 0)end
+end
+local candidates={}
+if has(gethui)then
+local ok,h=pcall(gethui)
+if ok and h then table.insert(candidates,h)end
+end
+pcall(function()table.insert(candidates,game:GetService("CoreGui"))end)
+table.insert(candidates,lp:WaitForChild("PlayerGui"))
+for _,p in ipairs(candidates)do
+pcall(function()
+local o=p:FindFirstChild("ZysumeGemFx")
+if o then o:Destroy()end
+end)
+end
+env.ZysumeGemFxStep="build panel"
+local gui=Instance.new("ScreenGui")
+gui.Name="ZysumeGemFx"
+gui.ResetOnSpawn=false
+gui.DisplayOrder=200
+if syn and has(syn.protect_gui)then pcall(syn.protect_gui,gui)end
+local parentName="none"
+for _,p in ipairs(candidates)do
+local ok=pcall(function()gui.Parent=p end)
+if ok and gui.Parent==p then
+parentName=p.Name
+break
+end
+end
+local C={
+bg=Color3.fromRGB(12,12,14),panel=Color3.fromRGB(20,20,24),dark=Color3.fromRGB(30,30,36),
+line=Color3.fromRGB(52,52,60),white=Color3.fromRGB(240,240,245),gray=Color3.fromRGB(135,135,148),
+accent=Color3.fromRGB(94,234,160),bad=Color3.fromRGB(255,110,110),
+}
+local function mk(class,props,parent)
+local o=Instance.new(class)
+for k,v in pairs(props)do o[k]=v end
+o.Parent=parent
+return o
+end
+local function stroke(o,c)return mk("UIStroke",{Color=c or C.line,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},o)end
+local function label(props,parent)
+local l=mk("TextLabel",{BackgroundTransparency=1,Font=Enum.Font.GothamMedium,TextColor3=C.white,TextSize=13,
+TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},parent)
+for k,v in pairs(props)do l[k]=v end
+return l
+end
+local function btn(text,props,parent)
+local b=mk("TextButton",{AutoButtonColor=false,BackgroundColor3=C.dark,BorderSizePixel=0,Font=Enum.Font.GothamBold,
+TextColor3=C.white,TextSize=12,Text=text},parent)
+for k,v in pairs(props)do b[k]=v end
+stroke(b)
+return b
+end
+local HEAD=42
+local frame=mk("Frame",{Active=true,BackgroundColor3=C.bg,BorderSizePixel=0,ClipsDescendants=true,
+Position=UDim2.fromOffset(20,60),Size=UDim2.fromOffset(310,320)},gui)
+stroke(frame)
+local bar=mk("Frame",{Active=true,BackgroundColor3=C.panel,BorderSizePixel=0,Size=UDim2.new(1,0,0,HEAD)},frame)
+mk("Frame",{BackgroundColor3=C.accent,BorderSizePixel=0,Size=UDim2.new(1,0,0,2)},bar)
+mk("Frame",{BackgroundColor3=C.line,BorderSizePixel=0,AnchorPoint=Vector2.new(0,1),Position=UDim2.fromScale(0,1),Size=UDim2.new(1,0,0,1)},bar)
+mk("Frame",{BackgroundColor3=C.accent,BorderSizePixel=0,AnchorPoint=Vector2.new(0,0.5),Position=UDim2.new(0,14,0.5,1),Size=UDim2.fromOffset(4,16)},bar)
+local title=label({Text="Anime Pixel Legends V2.0",Font=Enum.Font.GothamBold,Position=UDim2.fromOffset(28,1),Size=UDim2.new(1,-116,1,-1)},bar)
+local minBtn=btn("-",{TextSize=18,BackgroundColor3=C.bg,AnchorPoint=Vector2.new(1,0.5),Position=UDim2.new(1,-44,0.5,1),Size=UDim2.fromOffset(30,28)},bar)
+local closeBtn=btn("X",{TextSize=13,TextColor3=C.bad,BackgroundColor3=C.bg,AnchorPoint=Vector2.new(1,0.5),Position=UDim2.new(1,-8,0.5,1),Size=UDim2.fromOffset(30,28)},bar)
+local body=mk("Frame",{BackgroundTransparency=1,Position=UDim2.fromOffset(0,HEAD),Size=UDim2.new(1,0,1,-HEAD)},frame)
+mk("UIPadding",{PaddingTop=UDim.new(0,8),PaddingBottom=UDim.new(0,6),PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,12)},body)
+local scroll=mk("ScrollingFrame",{BackgroundTransparency=1,BorderSizePixel=0,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.new(),
+ScrollBarThickness=3,ScrollBarImageColor3=C.accent,Size=UDim2.new(1,0,1,-22),
+VerticalScrollBarInset=Enum.ScrollBarInset.Always},body)
+mk("UIPadding",{PaddingTop=UDim.new(0,2),PaddingBottom=UDim.new(0,2),PaddingLeft=UDim.new(0,2),PaddingRight=UDim.new(0,2)},scroll)
+mk("UIListLayout",{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder,HorizontalAlignment=Enum.HorizontalAlignment.Center},scroll)
+label({Text="Script Made by @Zysume",TextColor3=C.gray,TextSize=11,AnchorPoint=Vector2.new(0,1),
+Position=UDim2.new(0,2,1,0),Size=UDim2.new(1,-4,0,16)},body)
+local function say(text)dlog("say: " .. tostring(text))end
+local order=0
+local function slot(props)
+order=order + 1
+props.LayoutOrder=order
+return props
+end
+local function section(text)
+local f=mk("Frame",slot({BackgroundTransparency=1,Size=UDim2.new(1,0,0,20)}),scroll)
+mk("Frame",{BackgroundColor3=C.accent,BorderSizePixel=0,AnchorPoint=Vector2.new(0,0.5),Position=UDim2.fromScale(0,0.5),Size=UDim2.fromOffset(3,12)},f)
+label({Text=text,Font=Enum.Font.GothamBold,TextSize=11,TextColor3=C.gray,Position=UDim2.fromOffset(10,0),Size=UDim2.new(1,-10,1,0)},f)
+end
+local function grid(cols)
+local f=mk("Frame",slot({BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y}),scroll)
+mk("UIGridLayout",{CellSize=UDim2.new(1 / cols,-math.ceil(6 *(cols - 1)/ cols),0,32),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder},f)
+return f
+end
+local persist
+do
+local saveErrLogged={}
+local function encodeState()
+local ok,s=pcall(HttpService.JSONEncode,HttpService,state)
+if ok then return s end
+local parts={}
+for k,v in pairs(state)do
+local okF,enc=pcall(HttpService.JSONEncode,HttpService,v)
+if okF then
+table.insert(parts,HttpService:JSONEncode(k).. ":" .. enc)
+elseif not saveErrLogged[k]then
+saveErrLogged[k]=true
+end
+end
+return "{" .. table.concat(parts,",").. "}"
+end
+local lastWriteErr
+persist=function()
+env.ZysumeGemFxState=state
+if fsOK then
+local okW,errW=pcall(function()writefile(FILE,encodeState())end)
+if not okW and tostring(errW)~=lastWriteErr then
+lastWriteErr=tostring(errW)
+end
+if okW and env.ZysumeGemFxLegacyMove then
+env.ZysumeGemFxLegacyMove=nil
+pcall(writefile,LEGACY_FILE,HttpService:JSONEncode({_movedTo=myId}))
+end
+end
+end
+end
+persist()
+local paints={}
+local function toggle(name,sub,key,default,set)
+local function get()
+local v=state.opt[key]
+if v==nil then return default end
+return v
+end
+local row=btn("",slot({BackgroundColor3=C.panel,Size=UDim2.new(1,0,0,44)}),scroll)
+label({Text=name,Font=Enum.Font.GothamBold,Position=UDim2.fromOffset(12,5),Size=UDim2.new(1,-70,0,18)},row)
+label({Text=sub,TextSize=10,TextColor3=C.gray,Position=UDim2.fromOffset(12,23),Size=UDim2.new(1,-70,0,14)},row)
+local pill=mk("Frame",{BorderSizePixel=0,AnchorPoint=Vector2.new(1,0.5),Position=UDim2.new(1,-12,0.5,0),Size=UDim2.fromOffset(40,20)},row)
+mk("UICorner",{CornerRadius=UDim.new(1,0)},pill)
+local knob=mk("Frame",{BorderSizePixel=0,BackgroundColor3=C.white,AnchorPoint=Vector2.new(0,0.5),Size=UDim2.fromOffset(16,16)},pill)
+mk("UICorner",{CornerRadius=UDim.new(1,0)},knob)
+local function paint()
+local on=get()
+pill.BackgroundColor3=on and C.accent or C.line
+knob.Position=UDim2.new(0,on and 22 or 2,0.5,0)
+end
+row.MouseButton1Click:Connect(function()
+local on=not get()
+state.opt[key]=on
+local ok,msg=pcall(set,on)
+if not ok then dlog("toggle " .. key .. ": " .. tostring(msg))end
+say(ok and(name ..(on and ": ON" or ": OFF")..(msg and("\n" .. msg)or ""))or("Failed: " .. tostring(msg):sub(1,90)))
+paint()
+persist()
+end)
+paint()
+table.insert(paints,paint)
+end
+local function action(parent,text,fn)
+local b=btn(text,{},parent)
+b.MouseButton1Click:Connect(function()
+local ok,err=pcall(fn,b)
+if not ok then say("Failed: " .. tostring(err):sub(1,90))end
+end)
+return b
+end
+local function setPasses(on)
+local d=ledger.sync()
+if not d then return end
+if on then
+for _,gp in ipairs(Defs.GamePasses)do ledger.grantPass(d,gp.key)end
+else
+ledger.revokePasses(d)
+end
+end
+local EGG_GIFT=1000
+local function giveEggs()
+if not visMode then return end
+ledger.add("petEggs",EGG_GIFT)
+ledger.add("beastEggs",EGG_GIFT)
+ledger.add("winterEggs",EGG_GIFT)
+queueRefresh({petEggs=true,beastEggs=true,winterEggs=true})
+end
+section("MAIN")
+toggle("Free Gamepass","all gamepasses, free shop + gifts, battle stats","gp",true,function(on)
+freeShop=on
+ledger.setPaidOk(on)
+applyGift()
+setPasses(on)
+queueRefresh(ALL_CHANGED)
+if ShopUI then pcall(ShopUI.Refresh)end
+end)
+toggle("Free Egg +1000","each turn ON adds +1000 pet + beast eggs","egg",false,function(on)
+if on then giveEggs()end
+end)
+toggle("Free Crafting","blacksmith: every map unlocked","craft",true,function(on)
+V10.freeCraft=on
+queueRefresh(ALL_CHANGED)
+end)
+section("MORE")
+toggle("Increase Luck Summon","30% Secret, 30% Divine","secret",false,function()end)
+toggle("Increase Luck Egg","30% Secret, 30% Divine","eggluck",false,function()end)
+toggle("Infinite XP Scroll","small XP scrolls never run out","scroll",true,function(on)
+ledger.setScrollInf(visMode and on)
+queueRefresh(ALL_CHANGED)
+end)
+section("ACTIONS")
+local g=grid(2)
+local function celebrate(name,items)
+local d=getData()
+local p={name=name,skins={},total=d and tonumber(d.paidGems)or nil}
+for k,v in pairs(items or{})do p[k]=v end
+task.spawn(function()
+local ok,err=pcall(UI.BundleBought,p)
+if not ok then dlog("action effect error: " .. tostring(err))end
+end)
+end
+local function give(field,n)
+if ledger.add(field,n)then
+queueRefresh(ALL_CHANGED)
+return true
+end
+end
+action(g,"+100K GEMS",function()
+if give("gems",100000)then celebrate("+100K GEMS",{gems=100000})end
+end)
+action(g,"+1K CREST TOKENS",function()
+if give("crestTokens",1000)then celebrate("+1K CREST TOKENS",{crest=1000})end
+end)
+action(g,"+10K CAPSULES",function()
+if give("capSpins",10000)then celebrate("+10K CAPSULES",{spins=10000})end
+end)
+action(g,"+1K MATERIALS",function()
+local d=ledger.sync()
+if not d or not Equip then return end
+local maps={}
+if type(Equip.MapOrder)=="table" and #Equip.MapOrder > 0 then
+for _,m in ipairs(Equip.MapOrder)do table.insert(maps,m)end
+else
+for m in pairs(type(Equip.Maps)=="table" and Equip.Maps or{})do table.insert(maps,m)end
+end
+local n=0
+for _,m in ipairs(maps)do
+local info=type(Equip.Maps)=="table" and Equip.Maps[m]
+if not(type(info)=="table" and info.boss)then
+local k=tostring(m)
+state.vfrags[k]=(state.vfrags[k]or 0)+ 1000
+n=n + 1
+end
+end
+ledger.add("ore",1000)
+onSave()
+queueRefresh(ALL_CHANGED)
+celebrate("+1000 ALL MATERIALS",{ore=1000})
+end)
+V10.setPasses=setPasses
+task.spawn(function()
+local tick=0
+while env.ZysumeGemFxToken==token do
+task.wait(0.15)
+tick=tick + 1
+local ok,err=pcall(function()
+if tick % 7==0 then
+local _,changed=ledger.sync()
+if changed then queueRefresh(ALL_CHANGED)end
+end
+if tick % 3==0 and freeShop and visMode then freeLabels()end
+if refreshWant then
+local c=refreshWant
+refreshWant=nil
+setHud()
+refreshUI(c)
+end
+if dirty then
+dirty=false
+persist()
+end
+if autoloadMsg then
+say(autoloadMsg)
+autoloadMsg=nil
+end
+end)
+if not ok then dlog("flusher error: " .. tostring(err))end
+end
+end)
+local full=frame.Size
+local dragging,start,origin
+local function begin(i)
+if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then
+dragging=true
+start=i.Position
+origin=frame.Position
+i.Changed:Connect(function()
+if i.UserInputState==Enum.UserInputState.End then dragging=false end
+end)
+end
+end
+bar.InputBegan:Connect(begin)
+title.InputBegan:Connect(begin)
+UIS.InputChanged:Connect(function(i)
+if dragging and(i.UserInputType==Enum.UserInputType.MouseMovement or i.UserInputType==Enum.UserInputType.Touch)then
+local d=i.Position - start
+frame.Position=UDim2.new(origin.X.Scale,origin.X.Offset + d.X,origin.Y.Scale,origin.Y.Offset + d.Y)
+end
+end)
+local collapsed=false
+minBtn.MouseButton1Click:Connect(function()
+collapsed=not collapsed
+body.Visible=not collapsed
+frame.Size=collapsed and UDim2.fromOffset(full.X.Offset,HEAD)or full
+minBtn.Text=collapsed and "+" or "-"
+end)
+closeBtn.MouseButton1Click:Connect(function()gui:Destroy()end)
+task.defer(function()
+PlayerData.WaitUntilLoaded()
+if freeShop and visMode then V10.setPasses(true)end
+local d,changed=ledger.sync()
+queueRefresh(ALL_CHANGED)
+local eq=state.equip and state.pets[state.equip]
+local msg=("AUTOLOAD (%s): %d pets%s, %d heroes, %d levelled, %d awakened, %d gear%s"):format(
+loadedFrom,countKeys(state.pets),
+eq and(" (equipped " .. tostring(eq.k).. ")")or "",
+countKeys(state.vonly),countKeys(state.lvx),countKeys(state.evo),countKeys(state.gear),
+state.team and(", team " .. #state.team)or "")
+autoloadMsg=msg
+end)
+env.ZysumeGemFxStep="ready"
+print("[ZysumeGemFx] " .. VERSION .. " ready")
+end
+local function showBox(text)
+print("[ZysumeGemFx] " .. tostring(text))
+local clip=(type(setclipboard)=="function" and setclipboard)or(type(toclipboard)=="function" and toclipboard)
+if clip then pcall(clip,text)end
+pcall(function()
+local g=Instance.new("ScreenGui")
+g.Name="ZysumeGemFxError"
+g.ResetOnSpawn=false
+local p=(type(gethui)=="function" and gethui())or game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+g.Parent=p
+local t=Instance.new("TextBox")
+t.Size=UDim2.fromOffset(320,220)
+t.Position=UDim2.fromOffset(20,80)
+t.BackgroundColor3=Color3.fromRGB(40,20,20)
+t.TextColor3=Color3.new(1,1,1)
+t.MultiLine=true
+t.ClearTextOnFocus=false
+t.TextWrapped=true
+t.TextXAlignment=Enum.TextXAlignment.Left
+t.TextYAlignment=Enum.TextYAlignment.Top
+t.TextSize=11
+t.Font=Enum.Font.Code
+t.Text=text
+t.Parent=g
+end)
+end
+local runEnv=(type(getgenv)=="function" and getgenv())or _G
+local runId={}
+runEnv.ZysumeGemFxRun=runId
+runEnv.ZysumeGemFxStep="start"
+print("[ZysumeGemFx] " .. VERSION .. " starting")
+task.spawn(function()
+task.wait(15)
+if runEnv.ZysumeGemFxRun==runId and runEnv.ZysumeGemFxStep ~="ready" and runEnv.ZysumeGemFxStep ~="error" then
+showBox("Zysume Gems FX " .. VERSION .. " is STUCK at step: " .. tostring(runEnv.ZysumeGemFxStep)
+.. "\n(15 s without finishing). Send this text (copied to the clipboard) to fix it.")
+end
+end)
+local ok,err=xpcall(main,function(e)
+return tostring(e).. "\n" .. debug.traceback()
+end)
+if not ok then
+local at=tostring(runEnv.ZysumeGemFxStep)
+runEnv.ZysumeGemFxStep="error"
+showBox("Zysume Gems FX " .. VERSION .. " error at step " .. at .. ":\n" .. tostring(err))
+end
